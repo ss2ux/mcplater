@@ -615,6 +615,7 @@ fun AppScreen(resumeTick: Int, themeIdx: Int, onTheme: (Int) -> Unit) {
                 MiniPlayer(
                     title = nowTitle ?: "",
                     artist = nowArtist,
+                    album = nowAlbum,
                     isPlaying = isPlaying,
                     controller = controller,
                     onOpen = { showPlayer = true }
