@@ -113,6 +113,7 @@ fun PlayerScreen(
     onAddToPlaylist: () -> Unit,
     subtitle: SubtitleResult?,
     subtitleStatus: String,
+    onPlayAlbum: (Album, Int) -> Unit,
     onClose: () -> Unit
 ) {
     val context = LocalContext.current
@@ -316,14 +317,21 @@ fun PlayerScreen(
             nowId = track?.id?.toString(),
             onPick = { t ->
                 val c = controller
+                var found = false
                 if (c != null) {
                     for (i in 0 until c.mediaItemCount) {
                         if (c.getMediaItemAt(i).mediaId == t.id.toString()) {
                             c.seekTo(i, 0L)
                             c.play()
+                            found = true
                             break
                         }
                     }
+                }
+                // 지금 재생 목록(예: 플레이리스트)에 없는 곡이면 이 앨범으로 바꿔서 그 곡부터 재생
+                if (!found) {
+                    val at = album.tracks.indexOfFirst { it.id == t.id }
+                    if (at >= 0) onPlayAlbum(album, at)
                 }
                 showTrackList = false
             },
