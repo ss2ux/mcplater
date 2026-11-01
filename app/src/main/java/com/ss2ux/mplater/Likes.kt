@@ -52,16 +52,15 @@ class LikeStore(context: Context) {
     var albumKeys by mutableStateOf<Set<String>>(emptySet())
         private set
 
-    init {
-        scope.launch {
-            try {
-                val t = dao.allTrackKeys().toSet()
-                val a = dao.allAlbumKeys().toSet()
-                trackKeys = trackKeys + t
-                albumKeys = albumKeys + a
-            } catch (e: Exception) {
-                logStoreError(appCtx, "like1", e)
-            }
+    /** 화면이 만들어진 뒤(LaunchedEffect)에 호출. DB 읽기는 IO, 상태 변경은 메인에서 한다 */
+    suspend fun load() {
+        try {
+            val t = kotlinx.coroutines.withContext(Dispatchers.IO) { dao.allTrackKeys().toSet() }
+            val a = kotlinx.coroutines.withContext(Dispatchers.IO) { dao.allAlbumKeys().toSet() }
+            trackKeys = trackKeys + t
+            albumKeys = albumKeys + a
+        } catch (e: Exception) {
+            logStoreError(appCtx, "like-load", e)
         }
     }
 
