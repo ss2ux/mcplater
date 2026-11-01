@@ -5,6 +5,17 @@ import android.graphics.Bitmap
 import android.os.SystemClock
 import android.util.Size
 import androidx.activity.compose.BackHandler
+import androidx.compose.animation.AnimatedContent
+import androidx.compose.animation.Crossfade
+import androidx.compose.animation.ExperimentalAnimationApi
+import androidx.compose.animation.animateColorAsState
+import androidx.compose.animation.core.animateFloatAsState
+import androidx.compose.animation.core.tween
+import androidx.compose.animation.fadeIn
+import androidx.compose.animation.fadeOut
+import androidx.compose.animation.slideInVertically
+import androidx.compose.animation.slideOutVertically
+import androidx.compose.animation.togetherWith
 import androidx.compose.foundation.Image
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
@@ -55,6 +66,7 @@ import kotlinx.coroutines.withContext
 
 private val LyricBlue = Color(0xFF1565C0)
 
+@OptIn(ExperimentalAnimationApi::class)
 @Composable
 fun PlayerScreen(
     controller: MediaController?,
@@ -149,40 +161,57 @@ fun PlayerScreen(
                     }
                 }
 
-                if (fullLyrics && cues.isNotEmpty()) {
-                    Text(
-                        title, fontSize = 16.sp, fontWeight = FontWeight.Bold,
-                        maxLines = 1, overflow = TextOverflow.Ellipsis
-                    )
-                    Text(
-                        artist, fontSize = 12.sp, color = Color.Gray,
-                        maxLines = 1, overflow = TextOverflow.Ellipsis
-                    )
-                    LyricsList(cues, idx, active, onSeek, Modifier.weight(1f).fillMaxWidth())
-                } else {
-                    BigArt(
-                        album, track,
-                        Modifier
-                            .fillMaxWidth(0.88f)
-                            .aspectRatio(1f)
-                            .clickable(enabled = cues.isNotEmpty()) { fullLyrics = true }
-                    )
-                    Text(
-                        title, fontSize = 20.sp, fontWeight = FontWeight.Bold,
-                        maxLines = 1, overflow = TextOverflow.Ellipsis,
-                        textAlign = TextAlign.Center,
-                        modifier = Modifier.fillMaxWidth().padding(top = 16.dp)
-                    )
-                    Text(
-                        artist, fontSize = 14.sp, color = Color.Gray,
-                        maxLines = 1, overflow = TextOverflow.Ellipsis,
-                        textAlign = TextAlign.Center,
-                        modifier = Modifier.fillMaxWidth()
-                    )
-                    MiniLyrics(
-                        cues, idx, active, subtitleStatus,
-                        Modifier.weight(1f).fillMaxWidth()
-                    ) { fullLyrics = true }
+                AnimatedContent(
+                    targetState = fullLyrics && cues.isNotEmpty(),
+                    modifier = Modifier.weight(1f).fillMaxWidth(),
+                    transitionSpec = { fadeIn(tween(300)) togetherWith fadeOut(tween(200)) },
+                    label = "lyricsMode"
+                ) { full ->
+                    if (full) {
+                        Column(
+                            modifier = Modifier.fillMaxSize(),
+                            horizontalAlignment = Alignment.CenterHorizontally
+                        ) {
+                            Text(
+                                title, fontSize = 16.sp, fontWeight = FontWeight.Bold,
+                                maxLines = 1, overflow = TextOverflow.Ellipsis
+                            )
+                            Text(
+                                artist, fontSize = 12.sp, color = Color.Gray,
+                                maxLines = 1, overflow = TextOverflow.Ellipsis
+                            )
+                            LyricsList(cues, idx, active, onSeek, Modifier.weight(1f).fillMaxWidth())
+                        }
+                    } else {
+                        Column(
+                            modifier = Modifier.fillMaxSize(),
+                            horizontalAlignment = Alignment.CenterHorizontally
+                        ) {
+                            BigArt(
+                                album, track,
+                                Modifier
+                                    .fillMaxWidth(0.88f)
+                                    .aspectRatio(1f)
+                                    .clickable(enabled = cues.isNotEmpty()) { fullLyrics = true }
+                            )
+                            Text(
+                                title, fontSize = 20.sp, fontWeight = FontWeight.Bold,
+                                maxLines = 1, overflow = TextOverflow.Ellipsis,
+                                textAlign = TextAlign.Center,
+                                modifier = Modifier.fillMaxWidth().padding(top = 16.dp)
+                            )
+                            Text(
+                                artist, fontSize = 14.sp, color = Color.Gray,
+                                maxLines = 1, overflow = TextOverflow.Ellipsis,
+                                textAlign = TextAlign.Center,
+                                modifier = Modifier.fillMaxWidth()
+                            )
+                            MiniLyrics(
+                                cues, idx, active, subtitleStatus,
+                                Modifier.weight(1f).fillMaxWidth()
+                            ) { fullLyrics = true }
+                        }
+                    }
                 }
                 PlayerControls(controller, isPlaying, positionMs, durationMs)
             }
@@ -190,7 +219,8 @@ fun PlayerScreen(
     }
 }
 
-/** 세로 화면의 앨범아트 아래 자막: 현재 줄 + 앞뒤 2줄. 누르면 전체 자막 */
+/** 세로 화면의 앨범아트 아래 자막: 현재 줄 + 앞뒤 2줄. 누르면 전체 자막. 줄이 바뀔 때 부드럽게 위로 밀림 */
+@OptIn(ExperimentalAnimationApi::class)
 @Composable
 fun MiniLyrics(
     cues: List<Cue>,
@@ -200,33 +230,46 @@ fun MiniLyrics(
     modifier: Modifier,
     onClick: () -> Unit
 ) {
-    Column(
+    Box(
         modifier = modifier.clickable(enabled = cues.isNotEmpty(), onClick = onClick),
-        verticalArrangement = Arrangement.Center,
-        horizontalAlignment = Alignment.CenterHorizontally
+        contentAlignment = Alignment.Center
     ) {
         if (cues.isEmpty()) {
             Text(status, fontSize = 13.sp, color = Color.Gray)
         } else {
             // 첫 자막 전에는 맨 처음 자막부터 보여줌 (강조는 하지 않음)
             val center = idx.coerceAtLeast(0)
-            for (i in (center - 2)..(center + 2)) {
-                val cue = cues.getOrNull(i)
-                val isCur = i == idx && active
-                Text(
-                    cue?.text ?: " ",
-                    fontSize = if (i == center) 17.sp else 13.sp,
-                    fontWeight = if (isCur) FontWeight.Bold else FontWeight.Normal,
-                    color = when {
-                        isCur -> LyricBlue
-                        i == center -> Color.DarkGray
-                        else -> Color.Gray
-                    },
-                    maxLines = 1,
-                    overflow = TextOverflow.Ellipsis,
-                    textAlign = TextAlign.Center,
-                    modifier = Modifier.fillMaxWidth().padding(vertical = 3.dp)
-                )
+            AnimatedContent(
+                targetState = center,
+                transitionSpec = {
+                    (slideInVertically(tween(300)) { it / 4 } + fadeIn(tween(300))) togetherWith
+                        (slideOutVertically(tween(300)) { -it / 4 } + fadeOut(tween(200)))
+                },
+                label = "miniLyrics"
+            ) { c ->
+                Column(
+                    modifier = Modifier.fillMaxWidth(),
+                    horizontalAlignment = Alignment.CenterHorizontally
+                ) {
+                    for (i in (c - 2)..(c + 2)) {
+                        val cue = cues.getOrNull(i)
+                        val isCur = i == idx && active
+                        Text(
+                            cue?.text ?: " ",
+                            fontSize = if (i == c) 17.sp else 13.sp,
+                            fontWeight = if (isCur) FontWeight.Bold else FontWeight.Normal,
+                            color = when {
+                                isCur -> LyricBlue
+                                i == c -> Color.DarkGray
+                                else -> Color.Gray
+                            },
+                            maxLines = 1,
+                            overflow = TextOverflow.Ellipsis,
+                            textAlign = TextAlign.Center,
+                            modifier = Modifier.fillMaxWidth().padding(vertical = 3.dp)
+                        )
+                    }
+                }
             }
         }
     }
@@ -265,11 +308,21 @@ fun LyricsList(
     ) {
         itemsIndexed(cues) { i, cue ->
             val cur = i == idx && active
+            val lineColor by animateColorAsState(
+                targetValue = if (cur) LyricBlue else Color(0xFF777777),
+                animationSpec = tween(300),
+                label = "lyricColor"
+            )
+            val lineSize by animateFloatAsState(
+                targetValue = if (cur) 18f else 16f,
+                animationSpec = tween(300),
+                label = "lyricSize"
+            )
             Text(
                 cue.text,
-                fontSize = if (cur) 18.sp else 16.sp,
+                fontSize = lineSize.sp,
                 fontWeight = if (cur) FontWeight.Bold else FontWeight.Normal,
-                color = if (cur) LyricBlue else Color(0xFF777777),
+                color = lineColor,
                 modifier = Modifier
                     .fillMaxWidth()
                     .clickable {
@@ -351,16 +404,24 @@ fun BigArt(album: Album?, track: Track?, modifier: Modifier = Modifier) {
         modifier = modifier.clip(RoundedCornerShape(28.dp)).background(Color(0xFFDDDDDD)),
         contentAlignment = Alignment.Center
     ) {
-        val b = bmp
-        if (b != null) {
-            Image(
-                bitmap = b.asImageBitmap(),
-                contentDescription = track?.title,
-                contentScale = ContentScale.Crop,
-                modifier = Modifier.fillMaxSize()
-            )
-        } else {
-            Text("♪", fontSize = 64.sp, color = Color.Gray)
+        Crossfade(
+            targetState = bmp,
+            modifier = Modifier.fillMaxSize(),
+            animationSpec = tween(400),
+            label = "bigArt"
+        ) { b ->
+            Box(modifier = Modifier.fillMaxSize(), contentAlignment = Alignment.Center) {
+                if (b != null) {
+                    Image(
+                        bitmap = b.asImageBitmap(),
+                        contentDescription = track?.title,
+                        contentScale = ContentScale.Crop,
+                        modifier = Modifier.fillMaxSize()
+                    )
+                } else {
+                    Text("♪", fontSize = 64.sp, color = Color.Gray)
+                }
+            }
         }
     }
 }

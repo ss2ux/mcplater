@@ -1,0 +1,328 @@
+package com.ss2ux.mplater
+
+import android.graphics.Bitmap
+import androidx.compose.animation.animateColorAsState
+import androidx.compose.animation.core.animateFloatAsState
+import androidx.compose.animation.core.tween
+import androidx.compose.foundation.ExperimentalFoundationApi
+import androidx.compose.foundation.Image
+import androidx.compose.foundation.background
+import androidx.compose.foundation.clickable
+import androidx.compose.foundation.horizontalScroll
+import androidx.compose.foundation.layout.Arrangement
+import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.Row
+import androidx.compose.foundation.layout.aspectRatio
+import androidx.compose.foundation.layout.fillMaxSize
+import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.layout.width
+import androidx.compose.foundation.lazy.LazyColumn
+import androidx.compose.foundation.lazy.items
+import androidx.compose.foundation.lazy.grid.GridCells
+import androidx.compose.foundation.lazy.grid.LazyVerticalGrid
+import androidx.compose.foundation.lazy.grid.items
+import androidx.compose.foundation.rememberScrollState
+import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.material3.DropdownMenu
+import androidx.compose.material3.DropdownMenuItem
+import androidx.compose.material3.Surface
+import androidx.compose.material3.Text
+import androidx.compose.material3.TextButton
+import androidx.compose.runtime.Composable
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.produceState
+import androidx.compose.runtime.remember
+import androidx.compose.runtime.setValue
+import androidx.compose.ui.Alignment
+import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.clip
+import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.asImageBitmap
+import androidx.compose.ui.layout.ContentScale
+import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.text.style.TextOverflow
+import androidx.compose.ui.unit.dp
+import androidx.compose.ui.unit.sp
+import androidx.media3.session.MediaController
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.withContext
+
+/** 화면 전환 애니메이션의 기준이 되는 "현재 화면" 정보 */
+data class Screen(val tab: Int, val artist: String?, val album: String?)
+
+val TAB_TITLES = listOf("좋아요", "앨범", "아티스트", "앨범 아티스트", "플레이리스트")
+
+/** 가로 스크롤 텍스트 탭. 선택된 탭은 크고 진하게 (부드럽게 변함) */
+@Composable
+fun LibraryTabs(selected: Int, onSelect: (Int) -> Unit) {
+    Row(
+        modifier = Modifier.fillMaxWidth().horizontalScroll(rememberScrollState()),
+        verticalAlignment = Alignment.Bottom
+    ) {
+        TAB_TITLES.forEachIndexed { i, title ->
+            val sel = i == selected
+            val size by animateFloatAsState(
+                targetValue = if (sel) 26f else 18f,
+                animationSpec = tween(250),
+                label = "tabSize"
+            )
+            val color by animateColorAsState(
+                targetValue = if (sel) Color(0xFF111111) else Color(0xFF8A8A8A),
+                animationSpec = tween(250),
+                label = "tabColor"
+            )
+            Text(
+                title,
+                fontSize = size.sp,
+                fontWeight = if (sel) FontWeight.Bold else FontWeight.Normal,
+                color = color,
+                maxLines = 1,
+                modifier = Modifier
+                    .clip(RoundedCornerShape(8.dp))
+                    .clickable { onSelect(i) }
+                    .padding(horizontal = 10.dp, vertical = 6.dp)
+            )
+        }
+    }
+}
+
+/** "이름 순 ▾" 형태의 정렬 버튼 */
+@Composable
+fun SortButton(currentLabel: String, options: List<String>, onSelect: (Int) -> Unit) {
+    var open by remember { mutableStateOf(false) }
+    Box {
+        TextButton(onClick = { open = true }) {
+            Text("$currentLabel ▾", fontSize = 13.sp)
+        }
+        DropdownMenu(expanded = open, onDismissRequest = { open = false }) {
+            options.forEachIndexed { i, label ->
+                DropdownMenuItem(
+                    text = { Text(label) },
+                    onClick = {
+                        open = false
+                        onSelect(i)
+                    }
+                )
+            }
+        }
+    }
+}
+
+/** 개수 표시(왼쪽) + 정렬 버튼(오른쪽) */
+@Composable
+fun SortRow(
+    countText: String,
+    currentLabel: String,
+    options: List<String>,
+    onSelect: (Int) -> Unit
+) {
+    Row(
+        modifier = Modifier.fillMaxWidth(),
+        verticalAlignment = Alignment.CenterVertically,
+        horizontalArrangement = Arrangement.SpaceBetween
+    ) {
+        Text(countText, fontSize = 12.sp, color = Color.Gray)
+        SortButton(currentLabel, options, onSelect)
+    }
+}
+
+/** 앨범 카드 그리드 (정렬이 바뀌면 카드가 부드럽게 자리를 옮김) */
+@OptIn(ExperimentalFoundationApi::class)
+@Composable
+fun AlbumGrid(
+    albums: List<Album>,
+    subtitle: (Album) -> String,
+    onClick: (Album) -> Unit,
+    modifier: Modifier = Modifier
+) {
+    LazyVerticalGrid(
+        columns = GridCells.Adaptive(150.dp),
+        horizontalArrangement = Arrangement.spacedBy(12.dp),
+        verticalArrangement = Arrangement.spacedBy(16.dp),
+        modifier = modifier
+    ) {
+        items(albums, key = { it.path }) { album ->
+            Column(
+                modifier = Modifier
+                    .animateItemPlacement()
+                    .clickable { onClick(album) }
+            ) {
+                AlbumArt(album, Modifier.fillMaxWidth().aspectRatio(1f))
+                Text(
+                    album.name, fontWeight = FontWeight.Bold, fontSize = 14.sp,
+                    maxLines = 1, overflow = TextOverflow.Ellipsis,
+                    modifier = Modifier.padding(top = 6.dp)
+                )
+                Text(
+                    subtitle(album), fontSize = 12.sp, color = Color.Gray,
+                    maxLines = 1, overflow = TextOverflow.Ellipsis
+                )
+            }
+        }
+    }
+}
+
+/** 아티스트 카드 그리드: 대표 이미지는 가장 최신 앨범, 앨범 단위로만 표기 */
+@OptIn(ExperimentalFoundationApi::class)
+@Composable
+fun ArtistGrid(
+    groups: List<ArtistGroup>,
+    onClick: (ArtistGroup) -> Unit,
+    modifier: Modifier = Modifier
+) {
+    LazyVerticalGrid(
+        columns = GridCells.Adaptive(150.dp),
+        horizontalArrangement = Arrangement.spacedBy(12.dp),
+        verticalArrangement = Arrangement.spacedBy(16.dp),
+        modifier = modifier
+    ) {
+        items(groups, key = { it.name }) { g ->
+            Column(
+                modifier = Modifier
+                    .animateItemPlacement()
+                    .clickable { onClick(g) }
+            ) {
+                AlbumArt(g.albums.first(), Modifier.fillMaxWidth().aspectRatio(1f))
+                Text(
+                    g.name, fontWeight = FontWeight.Bold, fontSize = 14.sp,
+                    maxLines = 1, overflow = TextOverflow.Ellipsis,
+                    modifier = Modifier.padding(top = 6.dp)
+                )
+                Text(
+                    "앨범 ${g.albums.size}개", fontSize = 12.sp, color = Color.Gray,
+                    maxLines = 1, overflow = TextOverflow.Ellipsis
+                )
+            }
+        }
+    }
+}
+
+/** 앨범 상세: 헤더 + 곡 목록 */
+@Composable
+fun AlbumDetail(
+    album: Album,
+    nowId: String?,
+    onPlay: (Int) -> Unit,
+    modifier: Modifier = Modifier
+) {
+    Column(modifier = modifier) {
+        Row(verticalAlignment = Alignment.CenterVertically) {
+            AlbumArt(album, Modifier.width(110.dp).aspectRatio(1f))
+            Column(modifier = Modifier.padding(start = 16.dp)) {
+                Text(album.name, fontSize = 20.sp, fontWeight = FontWeight.Bold)
+                Text(album.artist, color = Color.Gray)
+                val yearText = if (album.year > 0) "${album.year} · " else ""
+                Text("$yearText${album.tracks.size}곡", color = Color.Gray, fontSize = 12.sp)
+            }
+        }
+        LazyColumn(modifier = Modifier.fillMaxWidth().weight(1f).padding(top = 12.dp)) {
+            items(album.tracks.size) { index ->
+                val t = album.tracks[index]
+                val isCurrent = nowId == t.id.toString()
+                val color by animateColorAsState(
+                    targetValue = if (isCurrent) Color(0xFF1565C0) else Color(0xFF111111),
+                    animationSpec = tween(250),
+                    label = "trackColor"
+                )
+                Row(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .clickable { onPlay(index) }
+                        .padding(vertical = 12.dp),
+                    verticalAlignment = Alignment.CenterVertically
+                ) {
+                    Text(
+                        "${t.trackNo % 1000}", color = Color.Gray,
+                        modifier = Modifier.width(32.dp)
+                    )
+                    Text(
+                        t.title, modifier = Modifier.weight(1f),
+                        maxLines = 1, overflow = TextOverflow.Ellipsis,
+                        fontWeight = if (isCurrent) FontWeight.Bold else FontWeight.Normal,
+                        color = color
+                    )
+                    Text(formatTime(t.durationMs), color = Color.Gray, fontSize = 12.sp)
+                }
+            }
+        }
+    }
+}
+
+@Composable
+fun PlaceholderTab(text: String, modifier: Modifier = Modifier) {
+    Box(modifier = modifier.fillMaxSize(), contentAlignment = Alignment.Center) {
+        Text(text, color = Color.Gray, fontSize = 14.sp)
+    }
+}
+
+/** 하단 미니 플레이어 (눌러서 재생 화면 열기) */
+@Composable
+fun MiniPlayer(
+    title: String,
+    artist: String,
+    isPlaying: Boolean,
+    controller: MediaController?,
+    onOpen: () -> Unit
+) {
+    Surface(
+        shape = RoundedCornerShape(32.dp),
+        color = Color(0xFFEDEDED),
+        modifier = Modifier
+            .fillMaxWidth()
+            .padding(vertical = 8.dp)
+            .clip(RoundedCornerShape(32.dp))
+            .clickable { onOpen() }
+    ) {
+        Row(
+            modifier = Modifier.padding(start = 20.dp, end = 8.dp, top = 6.dp, bottom = 6.dp),
+            verticalAlignment = Alignment.CenterVertically
+        ) {
+            Column(modifier = Modifier.weight(1f)) {
+                Text(
+                    title, fontWeight = FontWeight.Bold, fontSize = 14.sp,
+                    maxLines = 1, overflow = TextOverflow.Ellipsis
+                )
+                Text(
+                    artist, fontSize = 12.sp, color = Color.Gray,
+                    maxLines = 1, overflow = TextOverflow.Ellipsis
+                )
+            }
+            TextButton(onClick = { controller?.seekToPreviousMediaItem() }) { Text("⏮") }
+            TextButton(onClick = {
+                val c = controller ?: return@TextButton
+                if (c.isPlaying) c.pause() else c.play()
+            }) { Text(if (isPlaying) "⏸" else "▶") }
+            TextButton(onClick = { controller?.seekToNextMediaItem() }) { Text("⏭") }
+        }
+    }
+}
+
+@Composable
+fun AlbumArt(album: Album, modifier: Modifier = Modifier) {
+    val context = LocalContext.current
+    val bmp by produceState<Bitmap?>(ArtCache.get(album.path), album.path) {
+        if (value == null) {
+            value = withContext(Dispatchers.IO) { loadArt(context, album) }
+        }
+    }
+    Box(
+        modifier = modifier.clip(RoundedCornerShape(16.dp)).background(Color(0xFFDDDDDD)),
+        contentAlignment = Alignment.Center
+    ) {
+        val b = bmp
+        if (b != null) {
+            Image(
+                bitmap = b.asImageBitmap(),
+                contentDescription = album.name,
+                contentScale = ContentScale.Crop,
+                modifier = Modifier.fillMaxSize()
+            )
+        } else {
+            Text("♪", fontSize = 36.sp, color = Color.Gray)
+        }
+    }
+}

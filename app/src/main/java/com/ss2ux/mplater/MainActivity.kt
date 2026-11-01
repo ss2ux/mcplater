@@ -2,41 +2,36 @@ package com.ss2ux.mplater
 
 import android.Manifest
 import android.content.ComponentName
-import android.content.ContentUris
 import android.content.Context
 import android.content.Intent
 import android.content.pm.PackageManager
-import android.graphics.Bitmap
 import android.net.Uri
 import android.os.Build
 import android.os.Bundle
 import android.provider.DocumentsContract
-import android.provider.MediaStore
-import android.util.LruCache
-import android.util.Size
 import android.widget.Toast
 import androidx.activity.ComponentActivity
 import androidx.activity.compose.BackHandler
 import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.compose.setContent
 import androidx.activity.result.contract.ActivityResultContracts
-import androidx.compose.foundation.Image
-import androidx.compose.foundation.background
-import androidx.compose.foundation.clickable
+import androidx.compose.animation.AnimatedContent
+import androidx.compose.animation.AnimatedVisibility
+import androidx.compose.animation.ExperimentalAnimationApi
+import androidx.compose.animation.core.tween
+import androidx.compose.animation.fadeIn
+import androidx.compose.animation.fadeOut
+import androidx.compose.animation.scaleIn
+import androidx.compose.animation.slideInVertically
+import androidx.compose.animation.slideOutVertically
+import androidx.compose.animation.togetherWith
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
-import androidx.compose.foundation.layout.aspectRatio
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.padding
-import androidx.compose.foundation.layout.width
-import androidx.compose.foundation.lazy.LazyColumn
-import androidx.compose.foundation.lazy.items
-import androidx.compose.foundation.lazy.grid.GridCells
-import androidx.compose.foundation.lazy.grid.LazyVerticalGrid
-import androidx.compose.foundation.lazy.grid.items
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.text.selection.SelectionContainer
 import androidx.compose.material3.Button
@@ -49,19 +44,14 @@ import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
-import androidx.compose.runtime.produceState
-import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
-import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Color
-import androidx.compose.ui.graphics.asImageBitmap
-import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.text.font.FontWeight
-import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import androidx.core.content.ContextCompat
@@ -71,101 +61,7 @@ import androidx.media3.common.Player
 import androidx.media3.session.MediaController
 import androidx.media3.session.SessionToken
 import kotlinx.coroutines.Dispatchers
-import kotlinx.coroutines.delay
 import kotlinx.coroutines.withContext
-
-data class Track(
-    val id: Long,
-    val uri: Uri,
-    val title: String,
-    val artist: String,
-    val trackNo: Int,
-    val durationMs: Long,
-    val displayName: String   // 파일 이름 (예: 곡.mp3) - 자막 파일 찾기에 사용
-)
-
-data class Album(
-    val path: String,
-    val name: String,
-    val artist: String,
-    val tracks: List<Track>
-)
-
-object ArtCache {
-    private val cache = LruCache<String, Bitmap>(60)
-    fun get(key: String): Bitmap? = cache.get(key)
-    fun put(key: String, bmp: Bitmap) { cache.put(key, bmp) }
-}
-
-fun queryAlbums(context: Context, folder: String): List<Album> {
-    val collection = MediaStore.Audio.Media.EXTERNAL_CONTENT_URI
-    val projection = arrayOf(
-        MediaStore.Audio.Media._ID,
-        MediaStore.Audio.Media.TITLE,
-        MediaStore.Audio.Media.ARTIST,
-        MediaStore.Audio.Media.TRACK,
-        MediaStore.Audio.Media.DURATION,
-        MediaStore.Audio.Media.RELATIVE_PATH,
-        MediaStore.Audio.Media.DISPLAY_NAME
-    )
-    val selection = "${MediaStore.Audio.Media.RELATIVE_PATH} LIKE ?"
-    val args = arrayOf("$folder%")
-    val groups = LinkedHashMap<String, MutableList<Track>>()
-    context.contentResolver.query(collection, projection, selection, args, null)?.use { c ->
-        val iId = c.getColumnIndexOrThrow(MediaStore.Audio.Media._ID)
-        val iTitle = c.getColumnIndexOrThrow(MediaStore.Audio.Media.TITLE)
-        val iArtist = c.getColumnIndexOrThrow(MediaStore.Audio.Media.ARTIST)
-        val iTrack = c.getColumnIndexOrThrow(MediaStore.Audio.Media.TRACK)
-        val iDur = c.getColumnIndexOrThrow(MediaStore.Audio.Media.DURATION)
-        val iPath = c.getColumnIndexOrThrow(MediaStore.Audio.Media.RELATIVE_PATH)
-        val iName = c.getColumnIndexOrThrow(MediaStore.Audio.Media.DISPLAY_NAME)
-        while (c.moveToNext()) {
-            val id = c.getLong(iId)
-            val path = c.getString(iPath) ?: continue
-            val artist = c.getString(iArtist)?.takeIf { it != "<unknown>" } ?: ""
-            val track = Track(
-                id = id,
-                uri = ContentUris.withAppendedId(collection, id),
-                title = c.getString(iTitle) ?: "(제목 없음)",
-                artist = artist,
-                trackNo = c.getInt(iTrack),
-                durationMs = c.getLong(iDur),
-                displayName = c.getString(iName) ?: ""
-            )
-            groups.getOrPut(path) { mutableListOf() }.add(track)
-        }
-    }
-    return groups.map { (path, list) ->
-        val sorted = list.sortedWith(compareBy<Track> { it.trackNo }.thenBy { it.title })
-        val artist = sorted.map { it.artist }.filter { it.isNotBlank() }
-            .groupingBy { it }.eachCount().maxByOrNull { it.value }?.key ?: "알 수 없는 아티스트"
-        Album(
-            path = path,
-            name = path.trimEnd('/').substringAfterLast('/'),
-            artist = artist,
-            tracks = sorted
-        )
-    }.sortedBy { it.name.lowercase() }
-}
-
-fun loadArt(context: Context, album: Album): Bitmap? {
-    ArtCache.get(album.path)?.let { return it }
-    for (t in album.tracks.take(3)) {
-        try {
-            val bmp = context.contentResolver.loadThumbnail(t.uri, Size(400, 400), null)
-            ArtCache.put(album.path, bmp)
-            return bmp
-        } catch (e: Exception) {
-            // 이 곡에는 내장 아트가 없음 -> 다음 곡 시도
-        }
-    }
-    return null
-}
-
-fun formatTime(ms: Long): String {
-    val s = ms / 1000
-    return "%d:%02d".format(s / 60, s % 60)
-}
 
 class MainActivity : ComponentActivity() {
     private var resumeTick by mutableStateOf(0)
@@ -199,6 +95,7 @@ class MainActivity : ComponentActivity() {
     }
 }
 
+@OptIn(ExperimentalAnimationApi::class)
 @Composable
 fun AppScreen(resumeTick: Int) {
     val context = LocalContext.current
@@ -206,10 +103,25 @@ fun AppScreen(resumeTick: Int) {
     var folder by remember { mutableStateOf(prefs.getString("folder", null)) }
     var treeUri by remember { mutableStateOf(prefs.getString("treeUri", null)) }
     var albums by remember { mutableStateOf<List<Album>>(emptyList()) }
-    var selectedPath by rememberSaveable { mutableStateOf<String?>(null) }
-    var showPlayer by rememberSaveable { mutableStateOf(false) }
     var permTick by remember { mutableStateOf(0) }
     var lastCrash by remember { mutableStateOf(prefs.getString("lastCrash", null)) }
+
+    // ---- 화면 상태 ----
+    var tab by rememberSaveable { mutableStateOf(1) }                    // 0좋아요 1앨범 2아티스트 3앨범아티스트 4플레이리스트
+    var selectedArtist by rememberSaveable { mutableStateOf<String?>(null) }
+    var selectedPath by rememberSaveable { mutableStateOf<String?>(null) }
+    var showPlayer by rememberSaveable { mutableStateOf(false) }
+
+    // ---- 정렬 상태 (선택값은 저장해 두었다가 다음 실행에도 유지) ----
+    var albumSortIdx by remember {
+        mutableStateOf(prefs.getInt("albumSort", 1).coerceIn(0, AlbumSort.values().size - 1))
+    }
+    var artistSortIdx by remember {
+        mutableStateOf(prefs.getInt("artistSort", 1).coerceIn(0, ArtistSort.values().size - 1))
+    }
+    var albumArtistSortIdx by remember {
+        mutableStateOf(prefs.getInt("albumArtistSort", 1).coerceIn(0, ArtistSort.values().size - 1))
+    }
 
     // ---- 재생 상태 ----
     var controller by remember { mutableStateOf<MediaController?>(null) }
@@ -218,7 +130,7 @@ fun AppScreen(resumeTick: Int) {
     var nowId by remember { mutableStateOf<String?>(null) }
     var isPlaying by remember { mutableStateOf(false) }
 
-    // ---- 자막 상태 (3-1: 확인용) ----
+    // ---- 자막 상태 ----
     var subtitle by remember { mutableStateOf<SubtitleResult?>(null) }
     var subtitleStatus by remember { mutableStateOf("") }
 
@@ -320,6 +232,7 @@ fun AppScreen(resumeTick: Int) {
                 folder = rel
                 treeUri = uri.toString()
                 selectedPath = null
+                selectedArtist = null
             }
         }
     }
@@ -376,181 +289,190 @@ fun AppScreen(resumeTick: Int) {
         nowAlbum?.tracks?.firstOrNull { it.id.toString() == nowId }
     }
 
-    val selected = albums.firstOrNull { it.path == selectedPath }
-    BackHandler(enabled = selected != null && !showPlayer) { selectedPath = null }
+    // ---- 정렬된 목록 ----
+    val sortedAlbums = remember(albums, albumSortIdx) {
+        sortAlbums(albums, AlbumSort.values()[albumSortIdx])
+    }
+    val artistGroups = remember(albums, artistSortIdx) {
+        sortArtists(groupArtists(albums, false), ArtistSort.values()[artistSortIdx])
+    }
+    val albumArtistGroups = remember(albums, albumArtistSortIdx) {
+        sortArtists(groupArtists(albums, true), ArtistSort.values()[albumArtistSortIdx])
+    }
+
+    // 뒤로가기: 앨범 상세 -> (아티스트의 앨범 목록 ->) 탭 목록
+    BackHandler(enabled = (selectedPath != null || selectedArtist != null) && !showPlayer) {
+        if (selectedPath != null) selectedPath = null else selectedArtist = null
+    }
 
     Box(modifier = Modifier.fillMaxSize()) {
-    Column(modifier = Modifier.fillMaxSize().padding(horizontal = 16.dp)) {
-        Row(
-            modifier = Modifier.fillMaxWidth().padding(vertical = 12.dp),
-            verticalAlignment = Alignment.CenterVertically,
-            horizontalArrangement = Arrangement.SpaceBetween
-        ) {
-            Text("자막 플레이어", fontSize = 24.sp, fontWeight = FontWeight.Bold)
-            Button(onClick = { folderLauncher.launch(null) }) { Text("폴더 선택") }
-        }
-        Text(
-            text = when {
-                folder == null -> "먼저 음악 폴더를 선택해 주세요"
-                else -> "폴더: ${folder!!.ifEmpty { "(전체)" }} · 앨범 ${albums.size}개"
-            },
-            fontSize = 12.sp,
-            color = Color.Gray,
-            modifier = Modifier.padding(bottom = 8.dp)
-        )
-
-        val crash = lastCrash
-        if (crash != null) {
-            Surface(
-                shape = RoundedCornerShape(12.dp),
-                color = Color(0xFFFFEBEE),
-                modifier = Modifier.fillMaxWidth().padding(bottom = 8.dp)
+        Column(modifier = Modifier.fillMaxSize().padding(horizontal = 16.dp)) {
+            Row(
+                modifier = Modifier.fillMaxWidth().padding(vertical = 12.dp),
+                verticalAlignment = Alignment.CenterVertically,
+                horizontalArrangement = Arrangement.SpaceBetween
             ) {
-                Column(modifier = Modifier.padding(12.dp)) {
-                    Text("직전 강제종료 로그 (길게 눌러 복사)", fontSize = 12.sp, fontWeight = FontWeight.Bold)
-                    SelectionContainer {
-                        Text(crash.take(1500), fontSize = 10.sp)
-                    }
-                    TextButton(onClick = {
-                        prefs.edit().remove("lastCrash").apply()
-                        lastCrash = null
-                    }) { Text("닫기") }
-                }
+                Text("자막 플레이어", fontSize = 24.sp, fontWeight = FontWeight.Bold)
+                Button(onClick = { folderLauncher.launch(null) }) { Text("폴더 선택") }
             }
-        }
-
-        if (selected == null) {
-            LazyVerticalGrid(
-                columns = GridCells.Adaptive(150.dp),
-                horizontalArrangement = Arrangement.spacedBy(12.dp),
-                verticalArrangement = Arrangement.spacedBy(16.dp),
-                modifier = Modifier.fillMaxWidth().weight(1f)
-            ) {
-                items(albums, key = { it.path }) { album ->
-                    Column(modifier = Modifier.clickable { selectedPath = album.path }) {
-                        AlbumArt(album, Modifier.fillMaxWidth().aspectRatio(1f))
-                        Text(
-                            album.name, fontWeight = FontWeight.Bold, fontSize = 14.sp,
-                            maxLines = 1, overflow = TextOverflow.Ellipsis,
-                            modifier = Modifier.padding(top = 6.dp)
-                        )
-                        Text(
-                            album.artist, fontSize = 12.sp, color = Color.Gray,
-                            maxLines = 1, overflow = TextOverflow.Ellipsis
-                        )
-                    }
-                }
-            }
-        } else {
-            Row(verticalAlignment = Alignment.CenterVertically) {
-                AlbumArt(selected, Modifier.width(110.dp).aspectRatio(1f))
-                Column(modifier = Modifier.padding(start = 16.dp)) {
-                    Text(selected.name, fontSize = 20.sp, fontWeight = FontWeight.Bold)
-                    Text(selected.artist, color = Color.Gray)
-                    Text("${selected.tracks.size}곡", color = Color.Gray, fontSize = 12.sp)
-                }
-            }
-            LazyColumn(modifier = Modifier.fillMaxWidth().weight(1f).padding(top = 12.dp)) {
-                items(selected.tracks.size) { index ->
-                    val t = selected.tracks[index]
-                    val isCurrent = nowId == t.id.toString()
-                    Row(
-                        modifier = Modifier
-                            .fillMaxWidth()
-                            .clickable { playAlbum(selected, index) }
-                            .padding(vertical = 12.dp),
-                        verticalAlignment = Alignment.CenterVertically
-                    ) {
-                        Text(
-                            "${t.trackNo % 1000}", color = Color.Gray,
-                            modifier = Modifier.width(32.dp)
-                        )
-                        Text(
-                            t.title, modifier = Modifier.weight(1f),
-                            maxLines = 1, overflow = TextOverflow.Ellipsis,
-                            fontWeight = if (isCurrent) FontWeight.Bold else FontWeight.Normal,
-                            color = if (isCurrent) Color(0xFF1565C0) else Color.Unspecified
-                        )
-                        Text(formatTime(t.durationMs), color = Color.Gray, fontSize = 12.sp)
-                    }
-                }
-            }
-        }
-
-        // ---- 미니 플레이어 ----
-        if (nowTitle != null) {
-            Surface(
-                shape = RoundedCornerShape(32.dp),
-                color = Color(0xFFEDEDED),
-                modifier = Modifier
-                    .fillMaxWidth()
-                    .padding(vertical = 8.dp)
-                    .clip(RoundedCornerShape(32.dp))
-                    .clickable { showPlayer = true }
-            ) {
-                Row(
-                    modifier = Modifier.padding(start = 20.dp, end = 8.dp, top = 6.dp, bottom = 6.dp),
-                    verticalAlignment = Alignment.CenterVertically
-                ) {
-                    Column(modifier = Modifier.weight(1f)) {
-                        Text(
-                            nowTitle ?: "", fontWeight = FontWeight.Bold, fontSize = 14.sp,
-                            maxLines = 1, overflow = TextOverflow.Ellipsis
-                        )
-                        Text(
-                            nowArtist, fontSize = 12.sp, color = Color.Gray,
-                            maxLines = 1, overflow = TextOverflow.Ellipsis
-                        )
-                    }
-                    TextButton(onClick = { controller?.seekToPreviousMediaItem() }) { Text("⏮") }
-                    TextButton(onClick = {
-                        val c = controller ?: return@TextButton
-                        if (c.isPlaying) c.pause() else c.play()
-                    }) { Text(if (isPlaying) "⏸" else "▶") }
-                    TextButton(onClick = { controller?.seekToNextMediaItem() }) { Text("⏭") }
-                }
-            }
-        }
-    }
-
-    if (showPlayer && nowTitle != null) {
-        PlayerScreen(
-            controller = controller,
-            album = nowAlbum,
-            track = nowTrack,
-            title = nowTitle ?: "",
-            artist = nowArtist,
-            isPlaying = isPlaying,
-            subtitle = subtitle,
-            subtitleStatus = subtitleStatus,
-            onClose = { showPlayer = false }
-        )
-    }
-    }
-}
-
-@Composable
-fun AlbumArt(album: Album, modifier: Modifier = Modifier) {
-    val context = LocalContext.current
-    val bmp by produceState<Bitmap?>(ArtCache.get(album.path), album.path) {
-        if (value == null) {
-            value = withContext(Dispatchers.IO) { loadArt(context, album) }
-        }
-    }
-    Box(
-        modifier = modifier.clip(RoundedCornerShape(16.dp)).background(Color(0xFFDDDDDD)),
-        contentAlignment = Alignment.Center
-    ) {
-        val b = bmp
-        if (b != null) {
-            Image(
-                bitmap = b.asImageBitmap(),
-                contentDescription = album.name,
-                contentScale = ContentScale.Crop,
-                modifier = Modifier.fillMaxSize()
+            Text(
+                text = when {
+                    folder == null -> "먼저 음악 폴더를 선택해 주세요"
+                    else -> "폴더: ${folder!!.ifEmpty { "(전체)" }} · 앨범 ${albums.size}개"
+                },
+                fontSize = 12.sp,
+                color = Color.Gray,
+                modifier = Modifier.padding(bottom = 4.dp)
             )
-        } else {
-            Text("♪", fontSize = 36.sp, color = Color.Gray)
+
+            val crash = lastCrash
+            if (crash != null) {
+                Surface(
+                    shape = RoundedCornerShape(12.dp),
+                    color = Color(0xFFFFEBEE),
+                    modifier = Modifier.fillMaxWidth().padding(bottom = 8.dp)
+                ) {
+                    Column(modifier = Modifier.padding(12.dp)) {
+                        Text("직전 강제종료 로그 (길게 눌러 복사)", fontSize = 12.sp, fontWeight = FontWeight.Bold)
+                        SelectionContainer {
+                            Text(crash.take(1500), fontSize = 10.sp)
+                        }
+                        TextButton(onClick = {
+                            prefs.edit().remove("lastCrash").apply()
+                            lastCrash = null
+                        }) { Text("닫기") }
+                    }
+                }
+            }
+
+            LibraryTabs(selected = tab) { newTab ->
+                tab = newTab
+                selectedArtist = null
+                selectedPath = null
+            }
+
+            // ---- 본문: 화면이 바뀔 때 부드럽게 전환 ----
+            AnimatedContent(
+                targetState = Screen(tab, selectedArtist, selectedPath),
+                modifier = Modifier.weight(1f).fillMaxWidth().padding(top = 8.dp),
+                transitionSpec = {
+                    (fadeIn(tween(260, delayMillis = 90)) +
+                        scaleIn(initialScale = 0.96f, animationSpec = tween(260, delayMillis = 90))) togetherWith
+                        fadeOut(tween(90))
+                },
+                label = "screen"
+            ) { s ->
+                val detailAlbum = s.album?.let { p -> albums.firstOrNull { it.path == p } }
+                val groups = if (s.tab == 2) artistGroups else albumArtistGroups
+                val openedGroup = s.artist?.let { n -> groups.firstOrNull { it.name == n } }
+
+                when {
+                    // 1) 앨범 상세 (어느 탭에서 들어왔든 동일)
+                    detailAlbum != null -> AlbumDetail(
+                        album = detailAlbum,
+                        nowId = nowId,
+                        onPlay = { index -> playAlbum(detailAlbum, index) },
+                        modifier = Modifier.fillMaxSize()
+                    )
+                    // 2) 앨범 탭
+                    s.tab == 1 -> Column(modifier = Modifier.fillMaxSize()) {
+                        SortRow(
+                            countText = "앨범 ${albums.size}개",
+                            currentLabel = AlbumSort.values()[albumSortIdx].label,
+                            options = AlbumSort.values().map { it.label },
+                            onSelect = { i ->
+                                albumSortIdx = i
+                                prefs.edit().putInt("albumSort", i).apply()
+                            }
+                        )
+                        AlbumGrid(
+                            albums = sortedAlbums,
+                            subtitle = { it.artist },
+                            onClick = { selectedPath = it.path },
+                            modifier = Modifier.weight(1f).fillMaxWidth()
+                        )
+                    }
+                    // 3) 아티스트 / 앨범 아티스트 탭 - 한 아티스트의 앨범 목록
+                    (s.tab == 2 || s.tab == 3) && openedGroup != null -> Column(modifier = Modifier.fillMaxSize()) {
+                        Text(
+                            openedGroup.name, fontSize = 20.sp, fontWeight = FontWeight.Bold,
+                            modifier = Modifier.padding(bottom = 2.dp)
+                        )
+                        Text(
+                            "앨범 ${openedGroup.albums.size}개", fontSize = 12.sp, color = Color.Gray,
+                            modifier = Modifier.padding(bottom = 12.dp)
+                        )
+                        AlbumGrid(
+                            albums = openedGroup.albums,
+                            subtitle = { if (it.year > 0) "${it.year}" else "" },
+                            onClick = { selectedPath = it.path },
+                            modifier = Modifier.weight(1f).fillMaxWidth()
+                        )
+                    }
+                    // 4) 아티스트 / 앨범 아티스트 탭 - 아티스트 목록
+                    s.tab == 2 || s.tab == 3 -> Column(modifier = Modifier.fillMaxSize()) {
+                        val isArtistTab = s.tab == 2
+                        val idx = if (isArtistTab) artistSortIdx else albumArtistSortIdx
+                        SortRow(
+                            countText = "${groups.size}명",
+                            currentLabel = ArtistSort.values()[idx].label,
+                            options = ArtistSort.values().map { it.label },
+                            onSelect = { i ->
+                                if (isArtistTab) {
+                                    artistSortIdx = i
+                                    prefs.edit().putInt("artistSort", i).apply()
+                                } else {
+                                    albumArtistSortIdx = i
+                                    prefs.edit().putInt("albumArtistSort", i).apply()
+                                }
+                            }
+                        )
+                        ArtistGrid(
+                            groups = groups,
+                            onClick = { selectedArtist = it.name },
+                            modifier = Modifier.weight(1f).fillMaxWidth()
+                        )
+                    }
+                    // 5) 좋아요 / 플레이리스트 (다음 단계에서 구현)
+                    s.tab == 0 -> PlaceholderTab("좋아요는 다음 단계에서 만듭니다")
+                    else -> PlaceholderTab("플레이리스트는 다음 단계에서 만듭니다")
+                }
+            }
+
+            // ---- 미니 플레이어 (아래에서 부드럽게 등장) ----
+            AnimatedVisibility(
+                visible = nowTitle != null,
+                enter = slideInVertically(tween(300)) { it } + fadeIn(tween(300)),
+                exit = slideOutVertically(tween(250)) { it } + fadeOut(tween(250))
+            ) {
+                MiniPlayer(
+                    title = nowTitle ?: "",
+                    artist = nowArtist,
+                    isPlaying = isPlaying,
+                    controller = controller,
+                    onOpen = { showPlayer = true }
+                )
+            }
+        }
+
+        // ---- 재생 화면 (아래에서 위로 부드럽게 올라옴) ----
+        AnimatedVisibility(
+            visible = showPlayer && nowTitle != null,
+            modifier = Modifier.fillMaxSize(),
+            enter = slideInVertically(tween(350)) { it } + fadeIn(tween(250)),
+            exit = slideOutVertically(tween(300)) { it } + fadeOut(tween(250))
+        ) {
+            PlayerScreen(
+                controller = controller,
+                album = nowAlbum,
+                track = nowTrack,
+                title = nowTitle ?: "",
+                artist = nowArtist,
+                isPlaying = isPlaying,
+                subtitle = subtitle,
+                subtitleStatus = subtitleStatus,
+                onClose = { showPlayer = false }
+            )
         }
     }
 }

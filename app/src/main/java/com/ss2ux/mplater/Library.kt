@@ -1,0 +1,199 @@
+package com.ss2ux.mplater
+
+import android.content.ContentUris
+import android.content.Context
+import android.graphics.Bitmap
+import android.net.Uri
+import android.os.Build
+import android.provider.MediaStore
+import android.util.LruCache
+import android.util.Size
+
+data class Track(
+    val id: Long,
+    val uri: Uri,
+    val title: String,
+    val artist: String,
+    val trackNo: Int,
+    val durationMs: Long,
+    val displayName: String   // 파일 이름 (예: 곡.mp3) - 자막 파일 찾기에 사용
+)
+
+data class Album(
+    val path: String,           // MediaStore RELATIVE_PATH (폴더 단위 = 앨범)
+    val name: String,
+    val artist: String,         // 가장 많은 곡의 아티스트 (앨범 목록 표기용)
+    val albumArtist: String,    // 앨범 아티스트 태그 (없으면 artist)
+    val artists: List<String>,  // 이 앨범 곡들에 등장하는 모든 아티스트
+    val year: Int,              // 발매 연도 (모르면 0)
+    val addedAt: Long,          // 가장 최근 추가된 곡의 추가 시각(초)
+    val tracks: List<Track>
+)
+
+/** 아티스트(또는 앨범 아티스트) 한 명과 그 앨범들. albums는 최신 앨범이 맨 앞 */
+data class ArtistGroup(val name: String, val albums: List<Album>)
+
+enum class AlbumSort(val label: String) {
+    RELEASE("발매 순"), NAME("이름 순"), ARTIST("아티스트 순")
+}
+
+enum class ArtistSort(val label: String) {
+    RECENT("최근 추가순"), NAME("이름 순"), RELEASE("발매 순")
+}
+
+object ArtCache {
+    private val cache = LruCache<String, Bitmap>(60)
+    fun get(key: String): Bitmap? = cache.get(key)
+    fun put(key: String, bmp: Bitmap) { cache.put(key, bmp) }
+}
+
+private class Row(
+    val track: Track,
+    val year: Int,
+    val added: Long,
+    val albumArtist: String
+)
+
+private fun mostCommon(list: List<String>): String? =
+    list.filter { it.isNotBlank() }
+        .groupingBy { it }.eachCount()
+        .maxByOrNull { it.value }?.key
+
+fun queryAlbums(context: Context, folder: String): List<Album> {
+    val collection = MediaStore.Audio.Media.EXTERNAL_CONTENT_URI
+    // ALBUM_ARTIST 열은 Android 11(API 30)부터 있음
+    val hasAlbumArtist = Build.VERSION.SDK_INT >= 30
+    val cols = mutableListOf(
+        MediaStore.Audio.Media._ID,
+        MediaStore.Audio.Media.TITLE,
+        MediaStore.Audio.Media.ARTIST,
+        MediaStore.Audio.Media.TRACK,
+        MediaStore.Audio.Media.DURATION,
+        MediaStore.Audio.Media.RELATIVE_PATH,
+        MediaStore.Audio.Media.DISPLAY_NAME,
+        MediaStore.Audio.Media.YEAR,
+        MediaStore.Audio.Media.DATE_ADDED
+    )
+    if (hasAlbumArtist) cols.add(MediaStore.Audio.Media.ALBUM_ARTIST)
+
+    val selection = "${MediaStore.Audio.Media.RELATIVE_PATH} LIKE ?"
+    val args = arrayOf("$folder%")
+    val groups = LinkedHashMap<String, MutableList<Row>>()
+    context.contentResolver.query(collection, cols.toTypedArray(), selection, args, null)?.use { c ->
+        val iId = c.getColumnIndexOrThrow(MediaStore.Audio.Media._ID)
+        val iTitle = c.getColumnIndexOrThrow(MediaStore.Audio.Media.TITLE)
+        val iArtist = c.getColumnIndexOrThrow(MediaStore.Audio.Media.ARTIST)
+        val iTrack = c.getColumnIndexOrThrow(MediaStore.Audio.Media.TRACK)
+        val iDur = c.getColumnIndexOrThrow(MediaStore.Audio.Media.DURATION)
+        val iPath = c.getColumnIndexOrThrow(MediaStore.Audio.Media.RELATIVE_PATH)
+        val iName = c.getColumnIndexOrThrow(MediaStore.Audio.Media.DISPLAY_NAME)
+        val iYear = c.getColumnIndexOrThrow(MediaStore.Audio.Media.YEAR)
+        val iAdded = c.getColumnIndexOrThrow(MediaStore.Audio.Media.DATE_ADDED)
+        val iAA = if (hasAlbumArtist) c.getColumnIndex(MediaStore.Audio.Media.ALBUM_ARTIST) else -1
+        while (c.moveToNext()) {
+            val id = c.getLong(iId)
+            val path = c.getString(iPath) ?: continue
+            val artist = c.getString(iArtist)?.takeIf { it != "<unknown>" } ?: ""
+            val albumArtist = if (iAA >= 0) {
+                c.getString(iAA)?.takeIf { it.isNotBlank() && it != "<unknown>" } ?: ""
+            } else ""
+            var year = c.getInt(iYear)
+            if (year > 9999) year /= 10000   // 20180301 같은 형태 대비
+            if (year < 0) year = 0
+            val track = Track(
+                id = id,
+                uri = ContentUris.withAppendedId(collection, id),
+                title = c.getString(iTitle) ?: "(제목 없음)",
+                artist = artist,
+                trackNo = c.getInt(iTrack),
+                durationMs = c.getLong(iDur),
+                displayName = c.getString(iName) ?: ""
+            )
+            groups.getOrPut(path) { mutableListOf() }
+                .add(Row(track, year, c.getLong(iAdded), albumArtist))
+        }
+    }
+    return groups.map { (path, rows) ->
+        val sorted = rows.sortedWith(compareBy<Row>({ it.track.trackNo }, { it.track.title }))
+        val tracks = sorted.map { it.track }
+        val artist = mostCommon(tracks.map { it.artist }) ?: "알 수 없는 아티스트"
+        val albumArtist = mostCommon(rows.map { it.albumArtist }) ?: artist
+        val artists = tracks.map { it.artist }.filter { it.isNotBlank() }.distinct()
+            .ifEmpty { listOf(artist) }
+        Album(
+            path = path,
+            name = path.trimEnd('/').substringAfterLast('/'),
+            artist = artist,
+            albumArtist = albumArtist,
+            artists = artists,
+            year = rows.maxOf { it.year },
+            addedAt = rows.maxOf { it.added },
+            tracks = tracks
+        )
+    }.sortedBy { it.name.lowercase() }
+}
+
+// ---------------- 정렬 / 그룹 ----------------
+
+fun sortAlbums(albums: List<Album>, sort: AlbumSort): List<Album> = when (sort) {
+    AlbumSort.NAME -> albums.sortedBy { it.name.lowercase() }
+    AlbumSort.RELEASE -> albums.sortedWith(
+        compareByDescending<Album> { it.year }.thenBy { it.name.lowercase() }
+    )
+    AlbumSort.ARTIST -> albums.sortedWith(
+        compareBy<Album> { it.artist.lowercase() }.thenBy { it.name.lowercase() }
+    )
+}
+
+/**
+ * byAlbumArtist = false: 곡 아티스트 기준 (한 앨범이 여러 아티스트 아래에 나올 수 있음)
+ * byAlbumArtist = true : 앨범 아티스트 태그 기준 (앨범은 한 곳에만 나옴)
+ */
+fun groupArtists(albums: List<Album>, byAlbumArtist: Boolean): List<ArtistGroup> {
+    val map = LinkedHashMap<String, MutableList<Album>>()
+    for (a in albums) {
+        val keys = if (byAlbumArtist) listOf(a.albumArtist) else a.artists
+        for (k in keys) map.getOrPut(k) { mutableListOf() }.add(a)
+    }
+    return map.map { (name, list) ->
+        ArtistGroup(
+            name,
+            list.sortedWith(
+                compareByDescending<Album> { it.year }.thenByDescending { it.addedAt }
+            )
+        )
+    }
+}
+
+fun sortArtists(groups: List<ArtistGroup>, sort: ArtistSort): List<ArtistGroup> = when (sort) {
+    ArtistSort.RECENT -> groups.sortedWith(
+        compareByDescending<ArtistGroup> { g -> g.albums.maxOf { it.addedAt } }
+            .thenBy { it.name.lowercase() }
+    )
+    ArtistSort.NAME -> groups.sortedBy { it.name.lowercase() }
+    ArtistSort.RELEASE -> groups.sortedWith(
+        compareByDescending<ArtistGroup> { g -> g.albums.maxOf { it.year } }
+            .thenBy { it.name.lowercase() }
+    )
+}
+
+// ---------------- 앨범아트 / 유틸 ----------------
+
+fun loadArt(context: Context, album: Album): Bitmap? {
+    ArtCache.get(album.path)?.let { return it }
+    for (t in album.tracks.take(3)) {
+        try {
+            val bmp = context.contentResolver.loadThumbnail(t.uri, Size(400, 400), null)
+            ArtCache.put(album.path, bmp)
+            return bmp
+        } catch (e: Exception) {
+            // 이 곡에는 내장 아트가 없음 -> 다음 곡 시도
+        }
+    }
+    return null
+}
+
+fun formatTime(ms: Long): String {
+    val s = ms / 1000
+    return "%d:%02d".format(s / 60, s % 60)
+}
