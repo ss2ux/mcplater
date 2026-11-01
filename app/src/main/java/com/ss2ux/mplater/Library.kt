@@ -136,7 +136,7 @@ fun queryAlbums(context: Context, folder: String): List<Album> {
 // ---------------- 정렬 / 그룹 ----------------
 
 fun sortAlbums(albums: List<Album>, sort: AlbumSort): List<Album> = when (sort) {
-    AlbumSort.NAME -> albums.sortedBy { it.name.lowercase() }
+    AlbumSort.NAME -> albums.sortedWith(nameComparator<Album> { it.name })
     AlbumSort.RELEASE -> albums.sortedWith(
         compareByDescending<Album> { it.year }.thenBy { it.name.lowercase() }
     )
@@ -170,7 +170,7 @@ fun sortArtists(groups: List<ArtistGroup>, sort: ArtistSort): List<ArtistGroup> 
         compareByDescending<ArtistGroup> { g -> g.albums.maxOf { it.addedAt } }
             .thenBy { it.name.lowercase() }
     )
-    ArtistSort.NAME -> groups.sortedBy { it.name.lowercase() }
+    ArtistSort.NAME -> groups.sortedWith(nameComparator<ArtistGroup> { it.name })
     ArtistSort.RELEASE -> groups.sortedWith(
         compareByDescending<ArtistGroup> { g -> g.albums.maxOf { it.year } }
             .thenBy { it.name.lowercase() }
