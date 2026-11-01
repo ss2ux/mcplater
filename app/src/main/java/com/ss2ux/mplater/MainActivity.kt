@@ -122,6 +122,10 @@ fun AppScreen(resumeTick: Int, themeIdx: Int, onTheme: (Int) -> Unit) {
     val prefs = remember { context.getSharedPreferences("prefs", Context.MODE_PRIVATE) }
     val likes = remember { LikeStore(context) }
     val playlists = remember { PlaylistStore(context) }
+    LaunchedEffect(Unit) {
+        likes.load()
+        playlists.load()
+    }
     var addTarget by remember { mutableStateOf<AddTarget?>(null) }
     var folder by remember { mutableStateOf(prefs.getString("folder", null)) }
     var treeUri by remember { mutableStateOf(prefs.getString("treeUri", null)) }
