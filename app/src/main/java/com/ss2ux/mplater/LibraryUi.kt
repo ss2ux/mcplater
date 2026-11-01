@@ -1,5 +1,12 @@
 package com.ss2ux.mplater
 
+import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.filled.Pause
+import androidx.compose.material.icons.filled.PlayArrow
+import androidx.compose.material.icons.filled.SkipNext
+import androidx.compose.material.icons.filled.SkipPrevious
+import androidx.compose.material3.Icon
+import androidx.compose.material3.IconButton
 import android.graphics.Bitmap
 import androidx.compose.animation.animateColorAsState
 import androidx.compose.animation.core.animateFloatAsState
@@ -285,7 +292,7 @@ fun MiniPlayer(
             .clickable { onOpen() }
     ) {
         Row(
-            modifier = Modifier.padding(start = 20.dp, end = 8.dp, top = 6.dp, bottom = 6.dp),
+            modifier = Modifier.padding(start = 20.dp, end = 8.dp, top = 4.dp, bottom = 4.dp),
             verticalAlignment = Alignment.CenterVertically
         ) {
             Column(modifier = Modifier.weight(1f)) {
@@ -298,39 +305,22 @@ fun MiniPlayer(
                     maxLines = 1, overflow = TextOverflow.Ellipsis
                 )
             }
-            TextButton(onClick = { controller?.seekToPreviousMediaItem() }) { Text("⏮") }
-            TextButton(onClick = {
-                val c = controller ?: return@TextButton
+            IconButton(onClick = { controller?.seekToPreviousMediaItem() }) {
+                Icon(Icons.Filled.SkipPrevious, contentDescription = "이전", tint = colors.textPrimary)
+            }
+            IconButton(onClick = {
+                val c = controller ?: return@IconButton
                 if (c.isPlaying) c.pause() else c.play()
-            }) { Text(if (isPlaying) "⏸" else "▶") }
-            TextButton(onClick = { controller?.seekToNextMediaItem() }) { Text("⏭") }
-        }
-    }
-}
-
-@Composable
-fun AlbumArt(album: Album, modifier: Modifier = Modifier) {
-    val context = LocalContext.current
-    val colors = LocalAppColors.current
-    val bmp by produceState<Bitmap?>(ArtCache.get(album.path), album.path) {
-        if (value == null) {
-            value = withContext(Dispatchers.IO) { loadArt(context, album) }
-        }
-    }
-    Box(
-        modifier = modifier.clip(RoundedCornerShape(16.dp)).background(colors.placeholder),
-        contentAlignment = Alignment.Center
-    ) {
-        val b = bmp
-        if (b != null) {
-            Image(
-                bitmap = b.asImageBitmap(),
-                contentDescription = album.name,
-                contentScale = ContentScale.Crop,
-                modifier = Modifier.fillMaxSize()
-            )
-        } else {
-            Text("♪", fontSize = 36.sp, color = colors.textSecondary)
+            }) {
+                Icon(
+                    if (isPlaying) Icons.Filled.Pause else Icons.Filled.PlayArrow,
+                    contentDescription = if (isPlaying) "일시정지" else "재생",
+                    tint = colors.textPrimary
+                )
+            }
+            IconButton(onClick = { controller?.seekToNextMediaItem() }) {
+                Icon(Icons.Filled.SkipNext, contentDescription = "다음", tint = colors.textPrimary)
+            }
         }
     }
 }
