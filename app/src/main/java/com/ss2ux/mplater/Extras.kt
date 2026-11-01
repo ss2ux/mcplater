@@ -120,3 +120,12 @@ fun TabOrderDialog(
         }
     )
 }
+
+/** 저장 중 생긴 오류를 prefs에 남긴다 (저장 상태 확인 창에서 보여 줌) */
+fun logStoreError(context: android.content.Context, where: String, e: Throwable) {
+    try {
+        context.getSharedPreferences("prefs", android.content.Context.MODE_PRIVATE)
+            .edit().putString("storeError", where + ": " + e.toString().take(300)).commit()
+    } catch (t: Throwable) {
+    }
+}
