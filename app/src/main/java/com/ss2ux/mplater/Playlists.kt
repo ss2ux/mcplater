@@ -24,6 +24,8 @@ import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.layout.widthIn
 import androidx.compose.foundation.lazy.LazyColumn
+import androidx.compose.foundation.lazy.LazyListState
+import androidx.compose.foundation.lazy.rememberLazyListState
 import androidx.compose.foundation.lazy.LazyRow
 import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.rememberScrollState
@@ -42,6 +44,7 @@ import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
@@ -282,9 +285,13 @@ fun PlaylistTab(
     store: PlaylistStore,
     nowId: String?,
     onPlay: (List<PlayEntry>, Int) -> Unit,
-    modifier: Modifier = Modifier
+    modifier: Modifier = Modifier,
+    homeState: LazyListState = rememberLazyListState(),     // 목록 화면 스크롤 위치
+    detailState: LazyListState = rememberLazyListState()    // 상세 화면 스크롤 위치
 ) {
     var openedId by rememberSaveable { mutableStateOf<Long?>(null) }
+    // 다른 플레이리스트를 열거나 닫으면 상세 화면은 맨 위부터
+    LaunchedEffect(openedId) { detailState.scrollToItem(0) }
     var createOpen by remember { mutableStateOf(false) }
     var renameTarget by remember { mutableStateOf<PlaylistEntity?>(null) }
     var deleteTarget by remember { mutableStateOf<PlaylistEntity?>(null) }
@@ -305,7 +312,8 @@ fun PlaylistTab(
                     onOpen = { openedId = it },
                     onCreate = { createOpen = true },
                     onRename = { renameTarget = it },
-                    onDelete = { deleteTarget = it }
+                    onDelete = { deleteTarget = it },
+                    state = homeState
                 )
             } else {
                 PlaylistDetail(
@@ -315,7 +323,8 @@ fun PlaylistTab(
                     nowId = nowId,
                     onPlay = onPlay,
                     onRename = { renameTarget = pl },
-                    onDelete = { deleteTarget = pl }
+                    onDelete = { deleteTarget = pl },
+                    state = detailState
                 )
             }
         }
@@ -403,7 +412,8 @@ private fun PlaylistHome(
     onOpen: (Long) -> Unit,
     onCreate: () -> Unit,
     onRename: (PlaylistEntity) -> Unit,
-    onDelete: (PlaylistEntity) -> Unit
+    onDelete: (PlaylistEntity) -> Unit,
+    state: LazyListState
 ) {
     val colors = LocalAppColors.current
     val list = remember(store.playlists) { store.playlists.sortedByDescending { it.createdAt } }
@@ -418,7 +428,7 @@ private fun PlaylistHome(
         selected = emptySet()
     }
 
-    LazyColumn(modifier = Modifier.fillMaxSize()) {
+    LazyColumn(state = state, modifier = Modifier.fillMaxSize()) {
         item {
             if (selectMode) {
                 SelectionBar(
@@ -642,7 +652,8 @@ private fun PlaylistDetail(
     nowId: String?,
     onPlay: (List<PlayEntry>, Int) -> Unit,
     onRename: () -> Unit,
-    onDelete: () -> Unit
+    onDelete: () -> Unit,
+    state: LazyListState
 ) {
     val colors = LocalAppColors.current
     val resolved = remember(albums, store.items, pl.id) {
@@ -663,7 +674,7 @@ private fun PlaylistDetail(
         selKeys = emptySet()
     }
 
-    LazyColumn(modifier = Modifier.fillMaxSize()) {
+    LazyColumn(state = state, modifier = Modifier.fillMaxSize()) {
         item {
             Column(modifier = Modifier.fillMaxWidth().padding(bottom = 4.dp)) {
                 Box(modifier = Modifier.fillMaxWidth(), contentAlignment = Alignment.Center) {
