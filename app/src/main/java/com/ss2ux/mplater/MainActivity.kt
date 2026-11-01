@@ -50,6 +50,7 @@ import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.produceState
+import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
@@ -205,7 +206,8 @@ fun AppScreen(resumeTick: Int) {
     var folder by remember { mutableStateOf(prefs.getString("folder", null)) }
     var treeUri by remember { mutableStateOf(prefs.getString("treeUri", null)) }
     var albums by remember { mutableStateOf<List<Album>>(emptyList()) }
-    var selectedPath by remember { mutableStateOf<String?>(null) }
+    var selectedPath by rememberSaveable { mutableStateOf<String?>(null) }
+    var showPlayer by rememberSaveable { mutableStateOf(false) }
     var permTick by remember { mutableStateOf(0) }
     var lastCrash by remember { mutableStateOf(prefs.getString("lastCrash", null)) }
 
@@ -219,7 +221,6 @@ fun AppScreen(resumeTick: Int) {
     // ---- 자막 상태 (3-1: 확인용) ----
     var subtitle by remember { mutableStateOf<SubtitleResult?>(null) }
     var subtitleStatus by remember { mutableStateOf("") }
-    var positionMs by remember { mutableStateOf(0L) }
 
     DisposableEffect(Unit) {
         val listener = object : Player.Listener {
@@ -338,7 +339,6 @@ fun AppScreen(resumeTick: Int) {
     val albumsReady = albums.isNotEmpty()
     LaunchedEffect(nowId, treeUri, albumsReady) {
         subtitle = null
-        positionMs = 0L
         val id = nowId
         if (id == null) {
             subtitleStatus = ""
@@ -368,20 +368,18 @@ fun AppScreen(resumeTick: Int) {
         }
     }
 
-    // ---- 재생 위치 읽기 (200ms마다) ----
-    LaunchedEffect(subtitle, controller) {
-        val c = controller ?: return@LaunchedEffect
-        val cues = subtitle?.cues
-        if (cues.isNullOrEmpty()) return@LaunchedEffect
-        while (true) {
-            positionMs = c.currentPosition
-            delay(200)
-        }
+    // 지금 재생 중인 앨범/곡 (재생 화면용)
+    val nowAlbum = remember(nowId, albums) {
+        albums.firstOrNull { a -> a.tracks.any { it.id.toString() == nowId } }
+    }
+    val nowTrack = remember(nowId, nowAlbum) {
+        nowAlbum?.tracks?.firstOrNull { it.id.toString() == nowId }
     }
 
     val selected = albums.firstOrNull { it.path == selectedPath }
-    BackHandler(enabled = selected != null) { selectedPath = null }
+    BackHandler(enabled = selected != null && !showPlayer) { selectedPath = null }
 
+    Box(modifier = Modifier.fillMaxSize()) {
     Column(modifier = Modifier.fillMaxSize().padding(horizontal = 16.dp)) {
         Row(
             modifier = Modifier.fillMaxWidth().padding(vertical = 12.dp),
@@ -479,42 +477,16 @@ fun AppScreen(resumeTick: Int) {
             }
         }
 
-        // ---- 자막 확인용 임시 패널 (3-2에서 재생 화면으로 대체) ----
-        if (nowTitle != null) {
-            val cues = subtitle?.cues ?: emptyList()
-            val idx = if (cues.isEmpty()) -1 else findCueIndex(cues, positionMs)
-            Surface(
-                shape = RoundedCornerShape(16.dp),
-                color = Color(0xFFF5F5F5),
-                modifier = Modifier.fillMaxWidth().padding(top = 8.dp)
-            ) {
-                Column(modifier = Modifier.padding(12.dp)) {
-                    Text(subtitleStatus, fontSize = 11.sp, color = Color.Gray)
-                    if (idx >= 0) {
-                        for (i in (idx - 1)..(idx + 2)) {
-                            val cue = cues.getOrNull(i) ?: continue
-                            Text(
-                                cue.text,
-                                fontSize = if (i == idx) 16.sp else 13.sp,
-                                fontWeight = if (i == idx) FontWeight.Bold else FontWeight.Normal,
-                                color = if (i == idx) Color(0xFF1565C0) else Color.Gray,
-                                maxLines = 2, overflow = TextOverflow.Ellipsis,
-                                modifier = Modifier.padding(top = 4.dp)
-                            )
-                        }
-                    } else if (cues.isNotEmpty()) {
-                        Text("(첫 자막 전)", fontSize = 13.sp, color = Color.Gray)
-                    }
-                }
-            }
-        }
-
         // ---- 미니 플레이어 ----
         if (nowTitle != null) {
             Surface(
                 shape = RoundedCornerShape(32.dp),
                 color = Color(0xFFEDEDED),
-                modifier = Modifier.fillMaxWidth().padding(vertical = 8.dp)
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .padding(vertical = 8.dp)
+                    .clip(RoundedCornerShape(32.dp))
+                    .clickable { showPlayer = true }
             ) {
                 Row(
                     modifier = Modifier.padding(start = 20.dp, end = 8.dp, top = 6.dp, bottom = 6.dp),
@@ -539,6 +511,21 @@ fun AppScreen(resumeTick: Int) {
                 }
             }
         }
+    }
+
+    if (showPlayer && nowTitle != null) {
+        PlayerScreen(
+            controller = controller,
+            album = nowAlbum,
+            track = nowTrack,
+            title = nowTitle ?: "",
+            artist = nowArtist,
+            isPlaying = isPlaying,
+            subtitle = subtitle,
+            subtitleStatus = subtitleStatus,
+            onClose = { showPlayer = false }
+        )
+    }
     }
 }
 
