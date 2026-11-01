@@ -117,6 +117,8 @@ fun AppScreen(resumeTick: Int, themeIdx: Int, onTheme: (Int) -> Unit) {
     val colors = LocalAppColors.current
     val prefs = remember { context.getSharedPreferences("prefs", Context.MODE_PRIVATE) }
     val likes = remember { LikeStore(context) }
+    val playlists = remember { PlaylistStore(context) }
+    var addTarget by remember { mutableStateOf<AddTarget?>(null) }
     var folder by remember { mutableStateOf(prefs.getString("folder", null)) }
     var treeUri by remember { mutableStateOf(prefs.getString("treeUri", null)) }
     var albums by remember { mutableStateOf<List<Album>>(emptyList()) }
@@ -183,24 +185,30 @@ fun AppScreen(resumeTick: Int, themeIdx: Int, onTheme: (Int) -> Unit) {
         }
     }
 
-    fun playAlbum(album: Album, index: Int) {
+    // 곡 목록(앨범이 섞여 있어도 됨)을 재생 목록으로 넣고 index번째부터 재생
+    fun playEntries(entries: List<PlayEntry>, index: Int) {
         val c = controller ?: return
-        val items = album.tracks.map { t ->
+        if (entries.isEmpty()) return
+        val items = entries.map { e ->
             MediaItem.Builder()
-                .setMediaId(t.id.toString())
-                .setUri(t.uri)
+                .setMediaId(e.track.id.toString())
+                .setUri(e.track.uri)
                 .setMediaMetadata(
                     MediaMetadata.Builder()
-                        .setTitle(t.title)
-                        .setArtist(t.artist.ifBlank { album.artist })
-                        .setAlbumTitle(album.name)
+                        .setTitle(e.track.title)
+                        .setArtist(e.track.artist.ifBlank { e.album.artist })
+                        .setAlbumTitle(e.album.name)
                         .build()
                 )
                 .build()
         }
-        c.setMediaItems(items, index, 0L)
+        c.setMediaItems(items, index.coerceIn(0, items.size - 1), 0L)
         c.prepare()
         c.play()
+    }
+
+    fun playAlbum(album: Album, index: Int) {
+        playEntries(album.tracks.map { t -> PlayEntry(album, t) }, index)
     }
 
     // ---- 권한 ----
@@ -332,7 +340,7 @@ fun AppScreen(resumeTick: Int, themeIdx: Int, onTheme: (Int) -> Unit) {
                 verticalAlignment = Alignment.CenterVertically,
                 horizontalArrangement = Arrangement.SpaceBetween
             ) {
-                Text("자막 플레이어", fontSize = 24.sp, fontWeight = FontWeight.Bold)
+                Text("Own Music Player", fontSize = 24.sp, fontWeight = FontWeight.Bold)
                 Box {
                     IconButton(onClick = { menuOpen = true }) {
                         Icon(Icons.Filled.MoreVert, contentDescription = "메뉴")
@@ -419,6 +427,7 @@ fun AppScreen(resumeTick: Int, themeIdx: Int, onTheme: (Int) -> Unit) {
                         nowId = nowId,
                         liked = likes.isAlbumLiked(detailAlbum),
                         onToggleLike = { likes.toggleAlbum(detailAlbum) },
+                        onAddToPlaylist = { addTarget = AddTarget(detailAlbum, null) },
                         onPlay = { index -> playAlbum(detailAlbum, index) },
                         modifier = Modifier.fillMaxSize()
                     )
@@ -490,8 +499,14 @@ fun AppScreen(resumeTick: Int, themeIdx: Int, onTheme: (Int) -> Unit) {
                         onPlayTrack = { a, i -> playAlbum(a, i) },
                         modifier = Modifier.fillMaxSize()
                     )
-                    // 6) 플레이리스트 (다음 단계에서 구현)
-                    else -> PlaceholderTab("플레이리스트는 다음 단계에서 만듭니다")
+                    // 6) 플레이리스트 탭
+                    else -> PlaylistTab(
+                        albums = albums,
+                        store = playlists,
+                        nowId = nowId,
+                        onPlay = { entries, i -> playEntries(entries, i) },
+                        modifier = Modifier.fillMaxSize()
+                    )
                 }
             }
 
@@ -531,9 +546,24 @@ fun AppScreen(resumeTick: Int, themeIdx: Int, onTheme: (Int) -> Unit) {
                     val t = nowTrack
                     if (a != null && t != null) likes.toggleTrack(a, t)
                 },
+                onAddToPlaylist = {
+                    val a = nowAlbum
+                    val t = nowTrack
+                    if (a != null && t != null) addTarget = AddTarget(a, t)
+                },
                 subtitle = subtitle,
                 subtitleStatus = subtitleStatus,
                 onClose = { showPlayer = false }
+            )
+        }
+
+        // ---- 플레이리스트에 담기 창 (재생 화면 위에도 뜸) ----
+        val target = addTarget
+        if (target != null) {
+            AddToPlaylistDialog(
+                target = target,
+                store = playlists,
+                onDismiss = { addTarget = null }
             )
         }
     }
