@@ -80,6 +80,8 @@ import androidx.compose.ui.platform.LocalConfiguration
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextAlign
+import androidx.compose.foundation.verticalScroll
+import androidx.compose.foundation.rememberScrollState
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
@@ -628,7 +630,7 @@ fun MiniLyrics(
                 label = "miniLyrics"
             ) { c ->
                 Column(
-                    modifier = Modifier.fillMaxWidth(),
+                    modifier = Modifier.fillMaxWidth().verticalScroll(rememberScrollState()),
                     horizontalAlignment = Alignment.CenterHorizontally
                 ) {
                     for (i in (c - 2)..(c + 2)) {
@@ -639,8 +641,6 @@ fun MiniLyrics(
                             fontSize = if (i == c) 17.sp else 13.sp,
                             fontWeight = if (isCur) FontWeight.Bold else FontWeight.Normal,
                             color = if (isCur) PWhite else LyricOtherColor,
-                            maxLines = 1,
-                            overflow = TextOverflow.Ellipsis,
                             textAlign = TextAlign.Center,
                             modifier = Modifier.fillMaxWidth().padding(vertical = 3.dp)
                         )
