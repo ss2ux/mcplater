@@ -14,6 +14,7 @@ import androidx.compose.foundation.horizontalScroll
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.aspectRatio
 import androidx.compose.foundation.layout.fillMaxSize
@@ -50,6 +51,7 @@ import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.produceState
+import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
@@ -65,6 +67,7 @@ import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import androidx.media3.session.MediaController
 import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
 
 /** 화면 전환 애니메이션의 기준이 되는 "현재 화면" 정보 */
@@ -161,31 +164,46 @@ fun AlbumGrid(
     subtitle: (Album) -> String,
     onClick: (Album) -> Unit,
     modifier: Modifier = Modifier,
-    state: LazyGridState = rememberLazyGridState()
+    state: LazyGridState = rememberLazyGridState(),
+    showIndex: Boolean = false   // 이름 순일 때만 true로 넘김 (인덱스 바 표시)
 ) {
     val colors = LocalAppColors.current
-    LazyVerticalGrid(
-        state = state,
-        columns = GridCells.Adaptive(150.dp),
-        horizontalArrangement = Arrangement.spacedBy(12.dp),
-        verticalArrangement = Arrangement.spacedBy(16.dp),
+    val scope = rememberCoroutineScope()
+    val firstIdx = remember(albums, showIndex) {
+        if (showIndex) firstIndexByLabel(albums.map { it.name }) else LinkedHashMap<String, Int>()
+    }
+    IndexScaffold(
+        labels = firstIdx.keys.toList(),
+        onSelect = { l ->
+            val i = firstIdx[l]
+            if (i != null) scope.launch { state.scrollToItem(i) }
+        },
         modifier = modifier
     ) {
-        items(albums, key = { it.path }) { album ->
-            Column(
-                modifier = Modifier
-                    .clickable { onClick(album) }
-            ) {
-                AlbumArt(album, Modifier.fillMaxWidth().aspectRatio(1f))
-                Text(
-                    album.name, fontWeight = FontWeight.Bold, fontSize = 14.sp,
-                    maxLines = 1, overflow = TextOverflow.Ellipsis,
-                    modifier = Modifier.padding(top = 6.dp)
-                )
-                Text(
-                    subtitle(album), fontSize = 12.sp, color = colors.textSecondary,
-                    maxLines = 1, overflow = TextOverflow.Ellipsis
-                )
+        LazyVerticalGrid(
+            state = state,
+            columns = GridCells.Adaptive(150.dp),
+            horizontalArrangement = Arrangement.spacedBy(12.dp),
+            verticalArrangement = Arrangement.spacedBy(16.dp),
+            contentPadding = PaddingValues(end = if (firstIdx.size >= 4) 14.dp else 0.dp),
+            modifier = Modifier.fillMaxSize()
+        ) {
+            items(albums, key = { it.path }) { album ->
+                Column(
+                    modifier = Modifier
+                        .clickable { onClick(album) }
+                ) {
+                    AlbumArt(album, Modifier.fillMaxWidth().aspectRatio(1f))
+                    Text(
+                        album.name, fontWeight = FontWeight.Bold, fontSize = 14.sp,
+                        maxLines = 1, overflow = TextOverflow.Ellipsis,
+                        modifier = Modifier.padding(top = 6.dp)
+                    )
+                    Text(
+                        subtitle(album), fontSize = 12.sp, color = colors.textSecondary,
+                        maxLines = 1, overflow = TextOverflow.Ellipsis
+                    )
+                }
             }
         }
     }
@@ -199,37 +217,52 @@ fun ArtistGrid(
     onClick: (ArtistGroup) -> Unit,
     coverPrefix: String,
     modifier: Modifier = Modifier,
-    state: LazyGridState = rememberLazyGridState()
+    state: LazyGridState = rememberLazyGridState(),
+    showIndex: Boolean = false   // 이름 순일 때만 true로 넘김 (인덱스 바 표시)
 ) {
     val colors = LocalAppColors.current
     val covers = rememberCoverStore()
+    val scope = rememberCoroutineScope()
     var pickGroup by remember { mutableStateOf<ArtistGroup?>(null) }
-    LazyVerticalGrid(
-        state = state,
-        columns = GridCells.Adaptive(150.dp),
-        horizontalArrangement = Arrangement.spacedBy(12.dp),
-        verticalArrangement = Arrangement.spacedBy(16.dp),
+    val firstIdx = remember(groups, showIndex) {
+        if (showIndex) firstIndexByLabel(groups.map { it.name }) else LinkedHashMap<String, Int>()
+    }
+    IndexScaffold(
+        labels = firstIdx.keys.toList(),
+        onSelect = { l ->
+            val i = firstIdx[l]
+            if (i != null) scope.launch { state.scrollToItem(i) }
+        },
         modifier = modifier
     ) {
-        items(groups, key = { it.name }) { g ->
-            // 대표 앨범: 내가 고른 앨범, 안 골랐으면 가장 최신 앨범. 길게 누르면 고르기 창
-            val rep = covers.pick("$coverPrefix:${g.name}", g.albums) ?: g.albums.first()
-            Column(
-                modifier = Modifier.combinedClickable(
-                    onClick = { onClick(g) },
-                    onLongClick = { pickGroup = g }
-                )
-            ) {
-                AlbumArt(rep, Modifier.fillMaxWidth().aspectRatio(1f))
-                Text(
-                    g.name, fontWeight = FontWeight.Bold, fontSize = 14.sp,
-                    maxLines = 1, overflow = TextOverflow.Ellipsis,
-                    modifier = Modifier.padding(top = 6.dp)
-                )
-                Text(
-                    "앨범 ${g.albums.size}개", fontSize = 12.sp, color = colors.textSecondary,
-                    maxLines = 1, overflow = TextOverflow.Ellipsis
-                )
+        LazyVerticalGrid(
+            state = state,
+            columns = GridCells.Adaptive(150.dp),
+            horizontalArrangement = Arrangement.spacedBy(12.dp),
+            verticalArrangement = Arrangement.spacedBy(16.dp),
+            contentPadding = PaddingValues(end = if (firstIdx.size >= 4) 14.dp else 0.dp),
+            modifier = Modifier.fillMaxSize()
+        ) {
+            items(groups, key = { it.name }) { g ->
+                // 대표 앨범: 내가 고른 앨범, 안 골랐으면 가장 최신 앨범. 길게 누르면 고르기 창
+                val rep = covers.pick("$coverPrefix:${g.name}", g.albums) ?: g.albums.first()
+                Column(
+                    modifier = Modifier.combinedClickable(
+                        onClick = { onClick(g) },
+                        onLongClick = { pickGroup = g }
+                    )
+                ) {
+                    AlbumArt(rep, Modifier.fillMaxWidth().aspectRatio(1f))
+                    Text(
+                        g.name, fontWeight = FontWeight.Bold, fontSize = 14.sp,
+                        maxLines = 1, overflow = TextOverflow.Ellipsis,
+                        modifier = Modifier.padding(top = 6.dp)
+                    )
+                    Text(
+                        "앨범 ${g.albums.size}개", fontSize = 12.sp, color = colors.textSecondary,
+                        maxLines = 1, overflow = TextOverflow.Ellipsis
+                    )
+                }
             }
         }
     }
