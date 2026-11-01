@@ -108,6 +108,7 @@ fun PlayerScreen(
     isPlaying: Boolean,
     liked: Boolean,
     onToggleLike: () -> Unit,
+    onAddToPlaylist: () -> Unit,
     subtitle: SubtitleResult?,
     subtitleStatus: String,
     onClose: () -> Unit
