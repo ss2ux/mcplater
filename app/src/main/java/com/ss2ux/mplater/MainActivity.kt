@@ -34,8 +34,12 @@ import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.text.selection.SelectionContainer
-import androidx.compose.material3.Button
-import androidx.compose.material3.MaterialTheme
+import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.filled.MoreVert
+import androidx.compose.material3.DropdownMenu
+import androidx.compose.material3.DropdownMenuItem
+import androidx.compose.material3.Icon
+import androidx.compose.material3.IconButton
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
@@ -81,9 +85,21 @@ class MainActivity : ComponentActivity() {
             oldHandler?.uncaughtException(t, e)
         }
         setContent {
-            MaterialTheme {
-                Surface(modifier = Modifier.fillMaxSize()) {
-                    AppScreen(resumeTick)
+            // 테마 선택값은 저장해 두었다가 다음 실행에도 유지 (처음에는 블랙)
+            var themeIdx by remember {
+                mutableStateOf(
+                    crashPrefs.getInt("theme", 0).coerceIn(0, ThemeMode.values().size - 1)
+                )
+            }
+            MplaterTheme(ThemeMode.values()[themeIdx]) {
+                Surface(
+                    modifier = Modifier.fillMaxSize(),
+                    color = LocalAppColors.current.background
+                ) {
+                    AppScreen(resumeTick, themeIdx) { i ->
+                        themeIdx = i
+                        crashPrefs.edit().putInt("theme", i).apply()
+                    }
                 }
             }
         }
@@ -97,14 +113,16 @@ class MainActivity : ComponentActivity() {
 
 @OptIn(ExperimentalAnimationApi::class)
 @Composable
-fun AppScreen(resumeTick: Int) {
+fun AppScreen(resumeTick: Int, themeIdx: Int, onTheme: (Int) -> Unit) {
     val context = LocalContext.current
+    val colors = LocalAppColors.current
     val prefs = remember { context.getSharedPreferences("prefs", Context.MODE_PRIVATE) }
     var folder by remember { mutableStateOf(prefs.getString("folder", null)) }
     var treeUri by remember { mutableStateOf(prefs.getString("treeUri", null)) }
     var albums by remember { mutableStateOf<List<Album>>(emptyList()) }
     var permTick by remember { mutableStateOf(0) }
     var lastCrash by remember { mutableStateOf(prefs.getString("lastCrash", null)) }
+    var menuOpen by remember { mutableStateOf(false) }
 
     // ---- 화면 상태 ----
     var tab by rememberSaveable { mutableStateOf(1) }                    // 0좋아요 1앨범 2아티스트 3앨범아티스트 4플레이리스트
@@ -308,20 +326,46 @@ fun AppScreen(resumeTick: Int) {
     Box(modifier = Modifier.fillMaxSize()) {
         Column(modifier = Modifier.fillMaxSize().padding(horizontal = 16.dp)) {
             Row(
-                modifier = Modifier.fillMaxWidth().padding(vertical = 12.dp),
+                modifier = Modifier.fillMaxWidth().padding(vertical = 4.dp),
                 verticalAlignment = Alignment.CenterVertically,
                 horizontalArrangement = Arrangement.SpaceBetween
             ) {
                 Text("자막 플레이어", fontSize = 24.sp, fontWeight = FontWeight.Bold)
-                Button(onClick = { folderLauncher.launch(null) }) { Text("폴더 선택") }
+                Box {
+                    IconButton(onClick = { menuOpen = true }) {
+                        Icon(Icons.Filled.MoreVert, contentDescription = "메뉴")
+                    }
+                    DropdownMenu(expanded = menuOpen, onDismissRequest = { menuOpen = false }) {
+                        DropdownMenuItem(
+                            text = { Text("폴더 선택") },
+                            onClick = {
+                                menuOpen = false
+                                folderLauncher.launch(null)
+                            }
+                        )
+                        Text(
+                            "테마", fontSize = 12.sp, color = colors.textSecondary,
+                            modifier = Modifier.padding(horizontal = 12.dp, vertical = 4.dp)
+                        )
+                        ThemeMode.values().forEachIndexed { i, m ->
+                            DropdownMenuItem(
+                                text = { Text((if (i == themeIdx) "● " else "○ ") + m.label) },
+                                onClick = {
+                                    menuOpen = false
+                                    onTheme(i)
+                                }
+                            )
+                        }
+                    }
+                }
             }
             Text(
                 text = when {
-                    folder == null -> "먼저 음악 폴더를 선택해 주세요"
+                    folder == null -> "먼저 음악 폴더를 선택해 주세요 (오른쪽 위 ⋮ 메뉴)"
                     else -> "폴더: ${folder!!.ifEmpty { "(전체)" }} · 앨범 ${albums.size}개"
                 },
                 fontSize = 12.sp,
-                color = Color.Gray,
+                color = colors.textSecondary,
                 modifier = Modifier.padding(bottom = 4.dp)
             )
 
@@ -329,7 +373,7 @@ fun AppScreen(resumeTick: Int) {
             if (crash != null) {
                 Surface(
                     shape = RoundedCornerShape(12.dp),
-                    color = Color(0xFFFFEBEE),
+                    color = colors.errorBox,
                     modifier = Modifier.fillMaxWidth().padding(bottom = 8.dp)
                 ) {
                     Column(modifier = Modifier.padding(12.dp)) {
@@ -399,7 +443,7 @@ fun AppScreen(resumeTick: Int) {
                             modifier = Modifier.padding(bottom = 2.dp)
                         )
                         Text(
-                            "앨범 ${openedGroup.albums.size}개", fontSize = 12.sp, color = Color.Gray,
+                            "앨범 ${openedGroup.albums.size}개", fontSize = 12.sp, color = colors.textSecondary,
                             modifier = Modifier.padding(bottom = 12.dp)
                         )
                         AlbumGrid(
