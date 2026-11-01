@@ -48,13 +48,16 @@ import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.DisposableEffect
 import androidx.compose.foundation.lazy.grid.rememberLazyGridState
+import androidx.compose.foundation.lazy.rememberLazyListState
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
+import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.LocalFocusManager
@@ -68,6 +71,7 @@ import androidx.media3.common.Player
 import androidx.media3.session.MediaController
 import androidx.media3.session.SessionToken
 import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
 
 class MainActivity : ComponentActivity() {
@@ -142,6 +146,12 @@ fun AppScreen(resumeTick: Int, themeIdx: Int, onTheme: (Int) -> Unit) {
     val artistGridState = rememberLazyGridState()
     val genreGridState = rememberLazyGridState()
     val likedGridState = rememberLazyGridState()
+    val searchGridState = rememberLazyGridState()          // 검색 결과
+    val groupGridState = rememberLazyGridState()           // 아티스트/장르 안의 앨범 목록
+    val playlistHomeState = rememberLazyListState()        // 플레이리스트 목록
+    val playlistDetailState = rememberLazyListState()      // 플레이리스트 상세
+    val scope = rememberCoroutineScope()
+    var scanning by remember { mutableStateOf(false) }
 
     // ---- 화면 상태 ----
     // 탭 번호는 고정 (0좋아요 1앨범 2아티스트 3장르 4플레이리스트), 화면에 보이는 순서만 tabOrder로 바뀜
@@ -152,6 +162,9 @@ fun AppScreen(resumeTick: Int, themeIdx: Int, onTheme: (Int) -> Unit) {
     var selectedArtist by rememberSaveable { mutableStateOf<String?>(null) }
     var selectedPath by rememberSaveable { mutableStateOf<String?>(null) }
     var showPlayer by rememberSaveable { mutableStateOf(false) }
+    // 검색어가 바뀌거나 다른 아티스트/장르를 열면 맨 위부터 (상세 화면에 갔다 오면 위치 유지)
+    LaunchedEffect(query) { searchGridState.scrollToItem(0) }
+    LaunchedEffect(selectedArtist, tab) { groupGridState.scrollToItem(0) }
 
     // ---- 정렬 상태 (선택값은 저장해 두었다가 다음 실행에도 유지) ----
     var albumSortIdx by remember {
@@ -349,6 +362,36 @@ fun AppScreen(resumeTick: Int, themeIdx: Int, onTheme: (Int) -> Unit) {
         sortArtists(groupArtists(albums, true), ArtistSort.values()[albumArtistSortIdx])
     }
 
+    // 선택한 폴더에서 목록에 없는 새 음악 파일을 찾아 안드로이드에 스캔을 요청하고 목록을 다시 읽음
+    fun startRescan() {
+        val tu = treeUri
+        val f = folder
+        if (tu == null || f == null) {
+            Toast.makeText(context, "먼저 음악 폴더를 선택해 주세요", Toast.LENGTH_SHORT).show()
+            return
+        }
+        if (scanning) return
+        scanning = true
+        Toast.makeText(context, "새 음악을 찾는 중...", Toast.LENGTH_SHORT).show()
+        scope.launch {
+            val before = albums.sumOf { it.tracks.size }
+            val known = HashSet<String>()
+            for (a in albums) for (t in a.tracks) known.add(a.path + t.displayName)
+            val r = withContext(Dispatchers.IO) { scanNewAudio(context, tu, known) }
+            val fresh = withContext(Dispatchers.IO) { queryAlbums(context, f) }
+            albums = fresh
+            scanning = false
+            val added = fresh.sumOf { it.tracks.size } - before
+            val msg = when {
+                r.error != null -> "새 음악 찾기 오류: ${r.error}"
+                r.candidates == 0 -> "새로 찾을 음악 파일이 없습니다"
+                added > 0 -> "새 곡 ${added}개를 찾았습니다"
+                else -> "파일 ${r.candidates}개를 확인했지만 목록에 추가되지 않았습니다"
+            }
+            Toast.makeText(context, msg, Toast.LENGTH_LONG).show()
+        }
+    }
+
     // 뒤로가기: 앨범 상세 -> (아티스트의 앨범 목록 ->) 탭 목록
     BackHandler(enabled = (selectedPath != null || selectedArtist != null) && !showPlayer) {
         if (selectedPath != null) selectedPath = null else selectedArtist = null
@@ -388,6 +431,14 @@ fun AppScreen(resumeTick: Int, themeIdx: Int, onTheme: (Int) -> Unit) {
                                 onClick = {
                                     menuOpen = false
                                     folderLauncher.launch(null)
+                                }
+                            )
+                            DropdownMenuItem(
+                                text = { Text(if (scanning) "새 음악 찾는 중..." else "새 음악 찾기") },
+                                enabled = !scanning,
+                                onClick = {
+                                    menuOpen = false
+                                    startRescan()
                                 }
                             )
                             DropdownMenuItem(
@@ -499,7 +550,7 @@ fun AppScreen(resumeTick: Int, themeIdx: Int, onTheme: (Int) -> Unit) {
                     s.tab == SEARCH_TAB -> {
                         val results = remember(albums, query) { searchAlbums(albums, query) }
                         if (query.isBlank()) {
-                            PlaceholderTab("폴더 이름, 아티스트, 장르로 검색해 보세요")
+                            PlaceholderTab("폴더 이름, 아티스트, 장르, 곡 제목으로 검색해 보세요")
                         } else if (results.isEmpty()) {
                             PlaceholderTab("검색 결과가 없습니다")
                         } else {
@@ -511,12 +562,13 @@ fun AppScreen(resumeTick: Int, themeIdx: Int, onTheme: (Int) -> Unit) {
                                 )
                                 AlbumGrid(
                                     albums = results,
-                                    subtitle = { it.artist },
+                                    subtitle = { searchSubtitle(it, query) },
                                     onClick = {
                                         focusManager.clearFocus()
                                         selectedPath = it.path
                                     },
-                                    modifier = Modifier.weight(1f).fillMaxWidth()
+                                    modifier = Modifier.weight(1f).fillMaxWidth(),
+                                    state = searchGridState
                                 )
                             }
                         }
@@ -538,25 +590,58 @@ fun AppScreen(resumeTick: Int, themeIdx: Int, onTheme: (Int) -> Unit) {
                             onClick = { selectedPath = it.path },
                             modifier = Modifier.weight(1f).fillMaxWidth(),
                             state = albumGridState,
-                            showIndex = AlbumSort.values()[albumSortIdx] == AlbumSort.NAME
+                            showIndex = AlbumSort.values()[albumSortIdx] == AlbumSort.NAME,
+                            fadeKey = albumSortIdx
                         )
                     }
                     // 4) 아티스트 / 장르 탭 - 한 묶음의 앨범 목록
                     (s.tab == 2 || s.tab == 3) && openedGroup != null -> Column(modifier = Modifier.fillMaxSize()) {
-                        Text(
-                            openedGroup.name, fontSize = 20.sp, fontWeight = FontWeight.Bold,
-                            modifier = Modifier.padding(bottom = 2.dp)
-                        )
-                        Text(
-                            "앨범 ${openedGroup.albums.size}개", fontSize = 12.sp, color = colors.textSecondary,
-                            modifier = Modifier.padding(bottom = 12.dp)
-                        )
+                        val covers = rememberCoverStore()
+                        var pickOpen by remember { mutableStateOf(false) }
+                        val coverKey = (if (s.tab == 2) "artist" else "genre") + ":" + openedGroup.name
+                        Row(
+                            modifier = Modifier.fillMaxWidth().padding(bottom = 12.dp),
+                            verticalAlignment = Alignment.CenterVertically
+                        ) {
+                            Column(modifier = Modifier.weight(1f)) {
+                                Text(
+                                    openedGroup.name, fontSize = 20.sp, fontWeight = FontWeight.Bold,
+                                    maxLines = 1, overflow = TextOverflow.Ellipsis,
+                                    modifier = Modifier.padding(bottom = 2.dp)
+                                )
+                                Text(
+                                    "앨범 ${openedGroup.albums.size}개", fontSize = 12.sp,
+                                    color = colors.textSecondary
+                                )
+                            }
+                            TextButton(onClick = { pickOpen = true }) {
+                                Text("대표 변경", fontSize = 13.sp)
+                            }
+                        }
                         AlbumGrid(
                             albums = openedGroup.albums,
                             subtitle = { if (it.year > 0) "${it.year}" else "" },
                             onClick = { selectedPath = it.path },
-                            modifier = Modifier.weight(1f).fillMaxWidth()
+                            modifier = Modifier.weight(1f).fillMaxWidth(),
+                            state = groupGridState
                         )
+                        if (pickOpen) {
+                            CoverPickerDialog(
+                                title = "\"${openedGroup.name}\" 대표 앨범아트",
+                                albums = openedGroup.albums,
+                                currentPath = (covers.pick(coverKey, openedGroup.albums)
+                                    ?: openedGroup.albums.first()).path,
+                                onPick = { a ->
+                                    covers.set(coverKey, a.path)
+                                    pickOpen = false
+                                },
+                                onReset = {
+                                    covers.clear(coverKey)
+                                    pickOpen = false
+                                },
+                                onDismiss = { pickOpen = false }
+                            )
+                        }
                     }
                     // 5) 아티스트 / 장르 탭 - 목록
                     s.tab == 2 || s.tab == 3 -> Column(modifier = Modifier.fillMaxSize()) {
@@ -582,7 +667,8 @@ fun AppScreen(resumeTick: Int, themeIdx: Int, onTheme: (Int) -> Unit) {
                             coverPrefix = if (isArtistTab) "artist" else "genre",
                             modifier = Modifier.weight(1f).fillMaxWidth(),
                             state = if (isArtistTab) artistGridState else genreGridState,
-                            showIndex = ArtistSort.values()[idx] == ArtistSort.NAME
+                            showIndex = ArtistSort.values()[idx] == ArtistSort.NAME,
+                            fadeKey = idx
                         )
                     }
                     // 6) 좋아요 탭
@@ -601,7 +687,9 @@ fun AppScreen(resumeTick: Int, themeIdx: Int, onTheme: (Int) -> Unit) {
                         store = playlists,
                         nowId = nowId,
                         onPlay = { entries, i -> playEntries(entries, i) },
-                        modifier = Modifier.fillMaxSize()
+                        modifier = Modifier.fillMaxSize(),
+                        homeState = playlistHomeState,
+                        detailState = playlistDetailState
                     )
                 }
             }
