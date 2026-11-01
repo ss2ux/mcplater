@@ -266,6 +266,15 @@ fun PlaylistArt(album: Album?, modifier: Modifier = Modifier) {
     }
 }
 
+/** 플레이리스트의 대표 앨범: 내가 고른 앨범(담긴 앨범 중), 안 골랐으면 담긴 첫 항목의 앨범 */
+@Composable
+fun playlistCover(resolved: ResolvedPlaylist, id: Long): Album? {
+    val covers = rememberCoverStore()
+    val path = covers.pathOf("pl:$id")
+    val chosen = if (path == null) null else resolved.rows.firstOrNull { it.album?.path == path }?.album
+    return chosen ?: resolved.rows.firstOrNull { it.album != null }?.album
+}
+
 /** 플레이리스트 탭: 목록 화면 <-> 플레이리스트 상세 화면 (부드럽게 전환) */
 @Composable
 fun PlaylistTab(
@@ -534,7 +543,7 @@ private fun PlaylistCard(
     val resolved = remember(albums, store.items, pl.id) {
         resolvePlaylist(albums, store.itemsOf(pl.id))
     }
-    val cover = resolved.rows.firstOrNull { it.album != null }?.album
+    val cover = playlistCover(resolved, pl.id)
     Column(
         modifier = Modifier.width(150.dp)
             .combinedClickable(onClick = onOpen, onLongClick = onLongClick)
@@ -578,7 +587,7 @@ private fun PlaylistListRow(
     val resolved = remember(albums, store.items, pl.id) {
         resolvePlaylist(albums, store.itemsOf(pl.id))
     }
-    val cover = resolved.rows.firstOrNull { it.album != null }?.album
+    val cover = playlistCover(resolved, pl.id)
     var menuOpen by remember { mutableStateOf(false) }
     Row(
         modifier = Modifier.fillMaxWidth()
@@ -639,8 +648,10 @@ private fun PlaylistDetail(
     val resolved = remember(albums, store.items, pl.id) {
         resolvePlaylist(albums, store.itemsOf(pl.id))
     }
-    val cover = resolved.rows.firstOrNull { it.album != null }?.album
+    val cover = playlistCover(resolved, pl.id)
     var menuOpen by remember { mutableStateOf(false) }
+    var coverDialog by remember { mutableStateOf(false) }
+    val covers = rememberCoverStore()
 
     // ---- 선택 모드 상태 (항목 키 = "kind:itemKey") ----
     var selectMode by remember { mutableStateOf(false) }
@@ -693,6 +704,13 @@ private fun PlaylistDetail(
                                 onClick = {
                                     menuOpen = false
                                     onRename()
+                                }
+                            )
+                            DropdownMenuItem(
+                                text = { Text("대표 앨범아트 변경") },
+                                onClick = {
+                                    menuOpen = false
+                                    coverDialog = true
                                 }
                             )
                             DropdownMenuItem(
@@ -828,6 +846,26 @@ private fun PlaylistDetail(
                 confirmOpen = false
             },
             onDismiss = { confirmOpen = false }
+        )
+    }
+
+    if (coverDialog) {
+        val key = "pl:${pl.id}"
+        // 이 플레이리스트에 담긴 앨범들 (곡으로 담은 것은 그 곡의 앨범)
+        val candidates = resolved.rows.mapNotNull { it.album }.distinctBy { it.path }
+        CoverPickerDialog(
+            title = "대표 앨범아트 선택",
+            albums = candidates,
+            currentPath = cover?.path,
+            onPick = { a ->
+                covers.set(key, a.path)
+                coverDialog = false
+            },
+            onReset = {
+                covers.clear(key)
+                coverDialog = false
+            },
+            onDismiss = { coverDialog = false }
         )
     }
 }
