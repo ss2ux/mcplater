@@ -59,6 +59,7 @@ val TAB_TITLES = listOf("좋아요", "앨범", "아티스트", "앨범 아티스
 /** 가로 스크롤 텍스트 탭. 선택된 탭은 크고 진하게 (부드럽게 변함) */
 @Composable
 fun LibraryTabs(selected: Int, onSelect: (Int) -> Unit) {
+    val colors = LocalAppColors.current
     Row(
         modifier = Modifier.fillMaxWidth().horizontalScroll(rememberScrollState()),
         verticalAlignment = Alignment.Bottom
@@ -71,7 +72,7 @@ fun LibraryTabs(selected: Int, onSelect: (Int) -> Unit) {
                 label = "tabSize"
             )
             val color by animateColorAsState(
-                targetValue = if (sel) Color(0xFF111111) else Color(0xFF8A8A8A),
+                targetValue = if (sel) colors.textPrimary else colors.textSecondary,
                 animationSpec = tween(250),
                 label = "tabColor"
             )
@@ -120,12 +121,13 @@ fun SortRow(
     options: List<String>,
     onSelect: (Int) -> Unit
 ) {
+    val colors = LocalAppColors.current
     Row(
         modifier = Modifier.fillMaxWidth(),
         verticalAlignment = Alignment.CenterVertically,
         horizontalArrangement = Arrangement.SpaceBetween
     ) {
-        Text(countText, fontSize = 12.sp, color = Color.Gray)
+        Text(countText, fontSize = 12.sp, color = colors.textSecondary)
         SortButton(currentLabel, options, onSelect)
     }
 }
@@ -139,6 +141,7 @@ fun AlbumGrid(
     onClick: (Album) -> Unit,
     modifier: Modifier = Modifier
 ) {
+    val colors = LocalAppColors.current
     LazyVerticalGrid(
         columns = GridCells.Adaptive(150.dp),
         horizontalArrangement = Arrangement.spacedBy(12.dp),
@@ -158,7 +161,7 @@ fun AlbumGrid(
                     modifier = Modifier.padding(top = 6.dp)
                 )
                 Text(
-                    subtitle(album), fontSize = 12.sp, color = Color.Gray,
+                    subtitle(album), fontSize = 12.sp, color = colors.textSecondary,
                     maxLines = 1, overflow = TextOverflow.Ellipsis
                 )
             }
@@ -174,6 +177,7 @@ fun ArtistGrid(
     onClick: (ArtistGroup) -> Unit,
     modifier: Modifier = Modifier
 ) {
+    val colors = LocalAppColors.current
     LazyVerticalGrid(
         columns = GridCells.Adaptive(150.dp),
         horizontalArrangement = Arrangement.spacedBy(12.dp),
@@ -193,7 +197,7 @@ fun ArtistGrid(
                     modifier = Modifier.padding(top = 6.dp)
                 )
                 Text(
-                    "앨범 ${g.albums.size}개", fontSize = 12.sp, color = Color.Gray,
+                    "앨범 ${g.albums.size}개", fontSize = 12.sp, color = colors.textSecondary,
                     maxLines = 1, overflow = TextOverflow.Ellipsis
                 )
             }
@@ -209,14 +213,15 @@ fun AlbumDetail(
     onPlay: (Int) -> Unit,
     modifier: Modifier = Modifier
 ) {
+    val colors = LocalAppColors.current
     Column(modifier = modifier) {
         Row(verticalAlignment = Alignment.CenterVertically) {
             AlbumArt(album, Modifier.width(110.dp).aspectRatio(1f))
             Column(modifier = Modifier.padding(start = 16.dp)) {
                 Text(album.name, fontSize = 20.sp, fontWeight = FontWeight.Bold)
-                Text(album.artist, color = Color.Gray)
+                Text(album.artist, color = colors.textSecondary)
                 val yearText = if (album.year > 0) "${album.year} · " else ""
-                Text("$yearText${album.tracks.size}곡", color = Color.Gray, fontSize = 12.sp)
+                Text("$yearText${album.tracks.size}곡", color = colors.textSecondary, fontSize = 12.sp)
             }
         }
         LazyColumn(modifier = Modifier.fillMaxWidth().weight(1f).padding(top = 12.dp)) {
@@ -224,7 +229,7 @@ fun AlbumDetail(
                 val t = album.tracks[index]
                 val isCurrent = nowId == t.id.toString()
                 val color by animateColorAsState(
-                    targetValue = if (isCurrent) Color(0xFF1565C0) else Color(0xFF111111),
+                    targetValue = if (isCurrent) colors.accent else colors.textPrimary,
                     animationSpec = tween(250),
                     label = "trackColor"
                 )
@@ -236,7 +241,7 @@ fun AlbumDetail(
                     verticalAlignment = Alignment.CenterVertically
                 ) {
                     Text(
-                        "${t.trackNo % 1000}", color = Color.Gray,
+                        "${t.trackNo % 1000}", color = colors.textSecondary,
                         modifier = Modifier.width(32.dp)
                     )
                     Text(
@@ -245,7 +250,7 @@ fun AlbumDetail(
                         fontWeight = if (isCurrent) FontWeight.Bold else FontWeight.Normal,
                         color = color
                     )
-                    Text(formatTime(t.durationMs), color = Color.Gray, fontSize = 12.sp)
+                    Text(formatTime(t.durationMs), color = colors.textSecondary, fontSize = 12.sp)
                 }
             }
         }
@@ -254,8 +259,9 @@ fun AlbumDetail(
 
 @Composable
 fun PlaceholderTab(text: String, modifier: Modifier = Modifier) {
+    val colors = LocalAppColors.current
     Box(modifier = modifier.fillMaxSize(), contentAlignment = Alignment.Center) {
-        Text(text, color = Color.Gray, fontSize = 14.sp)
+        Text(text, color = colors.textSecondary, fontSize = 14.sp)
     }
 }
 
@@ -268,9 +274,10 @@ fun MiniPlayer(
     controller: MediaController?,
     onOpen: () -> Unit
 ) {
+    val colors = LocalAppColors.current
     Surface(
         shape = RoundedCornerShape(32.dp),
-        color = Color(0xFFEDEDED),
+        color = colors.surface,
         modifier = Modifier
             .fillMaxWidth()
             .padding(vertical = 8.dp)
@@ -287,7 +294,7 @@ fun MiniPlayer(
                     maxLines = 1, overflow = TextOverflow.Ellipsis
                 )
                 Text(
-                    artist, fontSize = 12.sp, color = Color.Gray,
+                    artist, fontSize = 12.sp, color = colors.textSecondary,
                     maxLines = 1, overflow = TextOverflow.Ellipsis
                 )
             }
@@ -304,13 +311,14 @@ fun MiniPlayer(
 @Composable
 fun AlbumArt(album: Album, modifier: Modifier = Modifier) {
     val context = LocalContext.current
+    val colors = LocalAppColors.current
     val bmp by produceState<Bitmap?>(ArtCache.get(album.path), album.path) {
         if (value == null) {
             value = withContext(Dispatchers.IO) { loadArt(context, album) }
         }
     }
     Box(
-        modifier = modifier.clip(RoundedCornerShape(16.dp)).background(Color(0xFFDDDDDD)),
+        modifier = modifier.clip(RoundedCornerShape(16.dp)).background(colors.placeholder),
         contentAlignment = Alignment.Center
     ) {
         val b = bmp
@@ -322,7 +330,7 @@ fun AlbumArt(album: Album, modifier: Modifier = Modifier) {
                 modifier = Modifier.fillMaxSize()
             )
         } else {
-            Text("♪", fontSize = 36.sp, color = Color.Gray)
+            Text("♪", fontSize = 36.sp, color = colors.textSecondary)
         }
     }
 }
