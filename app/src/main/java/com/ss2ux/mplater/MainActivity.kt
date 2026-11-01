@@ -646,6 +646,7 @@ fun AppScreen(resumeTick: Int, themeIdx: Int, onTheme: (Int) -> Unit) {
                 },
                 subtitle = subtitle,
                 subtitleStatus = subtitleStatus,
+                onPlayAlbum = { a, i -> playAlbum(a, i) },
                 onClose = { showPlayer = false }
             )
         }
