@@ -47,6 +47,7 @@ import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.DisposableEffect
+import androidx.compose.foundation.lazy.grid.rememberLazyGridState
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
@@ -136,11 +137,17 @@ fun AppScreen(resumeTick: Int, themeIdx: Int, onTheme: (Int) -> Unit) {
     var orderDialog by remember { mutableStateOf(false) }
     var statusDialog by remember { mutableStateOf(false) }
 
+    // ---- 목록 스크롤 위치 (상세 화면에 들어갔다 나와도 유지) ----
+    val albumGridState = rememberLazyGridState()
+    val artistGridState = rememberLazyGridState()
+    val genreGridState = rememberLazyGridState()
+    val likedGridState = rememberLazyGridState()
+
     // ---- 화면 상태 ----
     // 탭 번호는 고정 (0좋아요 1앨범 2아티스트 3장르 4플레이리스트), 화면에 보이는 순서만 tabOrder로 바뀜
     var tabOrder by remember { mutableStateOf(loadTabOrder(prefs)) }
-    var tab by rememberSaveable { mutableStateOf(tabOrder.first()) }     // SEARCH_TAB(99)이면 검색 화면
-    var lastTab by rememberSaveable { mutableStateOf(tabOrder.first()) } // 검색을 닫으면 돌아갈 탭
+    var tab by rememberSaveable { mutableStateOf(1) }     // SEARCH_TAB(99)이면 검색 화면
+    var lastTab by rememberSaveable { mutableStateOf(1) } // 검색을 닫으면 돌아갈 탭
     var query by rememberSaveable { mutableStateOf("") }
     var selectedArtist by rememberSaveable { mutableStateOf<String?>(null) }
     var selectedPath by rememberSaveable { mutableStateOf<String?>(null) }
@@ -529,7 +536,8 @@ fun AppScreen(resumeTick: Int, themeIdx: Int, onTheme: (Int) -> Unit) {
                             albums = sortedAlbums,
                             subtitle = { it.artist },
                             onClick = { selectedPath = it.path },
-                            modifier = Modifier.weight(1f).fillMaxWidth()
+                            modifier = Modifier.weight(1f).fillMaxWidth(),
+                            state = albumGridState
                         )
                     }
                     // 4) 아티스트 / 장르 탭 - 한 묶음의 앨범 목록
@@ -570,7 +578,8 @@ fun AppScreen(resumeTick: Int, themeIdx: Int, onTheme: (Int) -> Unit) {
                         ArtistGrid(
                             groups = groups,
                             onClick = { selectedArtist = it.name },
-                            modifier = Modifier.weight(1f).fillMaxWidth()
+                            modifier = Modifier.weight(1f).fillMaxWidth(),
+                            state = if (isArtistTab) artistGridState else genreGridState
                         )
                     }
                     // 6) 좋아요 탭
@@ -580,7 +589,8 @@ fun AppScreen(resumeTick: Int, themeIdx: Int, onTheme: (Int) -> Unit) {
                         nowId = nowId,
                         onOpenAlbum = { selectedPath = it.path },
                         onPlayTrack = { a, i -> playAlbum(a, i) },
-                        modifier = Modifier.fillMaxSize()
+                        modifier = Modifier.fillMaxSize(),
+                        state = likedGridState
                     )
                     // 7) 플레이리스트 탭
                     else -> PlaylistTab(
