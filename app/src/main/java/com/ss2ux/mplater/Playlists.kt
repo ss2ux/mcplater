@@ -9,10 +9,13 @@ import androidx.compose.foundation.ExperimentalFoundationApi
 import androidx.compose.foundation.background
 import androidx.compose.foundation.basicMarquee
 import androidx.compose.foundation.clickable
+import androidx.compose.foundation.combinedClickable
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
+import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.aspectRatio
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
@@ -30,6 +33,7 @@ import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.filled.Close
 import androidx.compose.material.icons.filled.MoreVert
 import androidx.compose.material3.AlertDialog
+import androidx.compose.material3.Checkbox
 import androidx.compose.material3.DropdownMenu
 import androidx.compose.material3.DropdownMenuItem
 import androidx.compose.material3.Icon
@@ -45,6 +49,7 @@ import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.alpha
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.text.font.FontWeight
@@ -207,6 +212,38 @@ class PlaylistStore(context: Context) {
             }
         }
     }
+
+    /** 플레이리스트 여러 개를 한 번에 삭제 (DB 항목만 삭제, 음악 파일은 건드리지 않음) */
+    fun deleteMany(ids: Set<Long>) {
+        if (ids.isEmpty()) return
+        val list = ids.toList()
+        playlists = playlists.filter { it.id !in list }
+        items = items.filter { it.playlistId !in list }
+        scope.launch {
+            try {
+                for (id in list) {
+                    dao.deleteItemsOf(id)
+                    dao.deletePlaylist(id)
+                }
+            } catch (ex: Exception) {
+                logStoreError(appCtx, "playlist-del-many", ex)
+            }
+        }
+    }
+
+    /** 플레이리스트 항목 여러 개를 한 번에 빼기 (DB 항목만 삭제, 음악 파일은 건드리지 않음) */
+    fun removeMany(targets: List<PlaylistItemEntity>) {
+        if (targets.isEmpty()) return
+        val list = targets.toList()
+        items = items.filterNot { it in list }
+        scope.launch {
+            try {
+                for (t in list) dao.deleteItem(t.playlistId, t.kind, t.itemKey)
+            } catch (ex: Exception) {
+                logStoreError(appCtx, "playlist-remove-many", ex)
+            }
+        }
+    }
 }
 
 // ------------------------------------------------------------------
@@ -361,15 +398,49 @@ private fun PlaylistHome(
 ) {
     val colors = LocalAppColors.current
     val list = remember(store.playlists) { store.playlists.sortedByDescending { it.createdAt } }
+
+    // ---- 선택 모드 상태 ----
+    var selectMode by remember { mutableStateOf(false) }
+    var selected by remember { mutableStateOf<Set<Long>>(emptySet()) }
+    var confirmOpen by remember { mutableStateOf(false) }
+    val allSelected = list.isNotEmpty() && selected.size == list.size
+    BackHandler(enabled = selectMode) {
+        selectMode = false
+        selected = emptySet()
+    }
+
     LazyColumn(modifier = Modifier.fillMaxSize()) {
         item {
-            Row(
-                modifier = Modifier.fillMaxWidth(),
-                verticalAlignment = Alignment.CenterVertically,
-                horizontalArrangement = Arrangement.SpaceBetween
-            ) {
-                Text("플레이리스트 ${list.size}개", fontSize = 12.sp, color = colors.textSecondary)
-                TextButton(onClick = onCreate) { Text("＋ 새로 만들기", fontSize = 13.sp) }
+            if (selectMode) {
+                SelectionBar(
+                    count = selected.size,
+                    allSelected = allSelected,
+                    onToggleAll = {
+                        selected = if (allSelected) emptySet() else list.map { it.id }.toSet()
+                    },
+                    onDelete = { confirmOpen = true },
+                    onCancel = {
+                        selectMode = false
+                        selected = emptySet()
+                    }
+                )
+            } else {
+                Row(
+                    modifier = Modifier.fillMaxWidth(),
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.SpaceBetween
+                ) {
+                    Text("플레이리스트 ${list.size}개", fontSize = 12.sp, color = colors.textSecondary)
+                    Row(verticalAlignment = Alignment.CenterVertically) {
+                        if (list.isNotEmpty()) {
+                            TextButton(
+                                onClick = { selectMode = true },
+                                contentPadding = PaddingValues(horizontal = 8.dp)
+                            ) { Text("선택", fontSize = 13.sp, color = colors.accent) }
+                        }
+                        TextButton(onClick = onCreate) { Text("＋ 새로 만들기", fontSize = 13.sp) }
+                    }
+                }
             }
         }
         if (list.isEmpty()) {
@@ -388,7 +459,20 @@ private fun PlaylistHome(
             item {
                 LazyRow(horizontalArrangement = Arrangement.spacedBy(12.dp)) {
                     items(list, key = { it.id }) { pl ->
-                        PlaylistCard(pl, albums, store) { onOpen(pl.id) }
+                        PlaylistCard(
+                            pl = pl, albums = albums, store = store,
+                            selectMode = selectMode,
+                            selected = pl.id in selected,
+                            onLongClick = {
+                                if (!selectMode) {
+                                    selectMode = true
+                                    selected = selected + pl.id
+                                }
+                            },
+                            onOpen = {
+                                if (selectMode) selected = selected.toggled(pl.id) else onOpen(pl.id)
+                            }
+                        )
                     }
                 }
             }
@@ -401,20 +485,49 @@ private fun PlaylistHome(
             items(list, key = { "row" + it.id }) { pl ->
                 PlaylistListRow(
                     pl = pl, albums = albums, store = store,
-                    onOpen = { onOpen(pl.id) },
+                    selectMode = selectMode,
+                    selected = pl.id in selected,
+                    onLongClick = {
+                        if (!selectMode) {
+                            selectMode = true
+                            selected = selected + pl.id
+                        }
+                    },
+                    onOpen = {
+                        if (selectMode) selected = selected.toggled(pl.id) else onOpen(pl.id)
+                    },
                     onRename = { onRename(pl) },
                     onDelete = { onDelete(pl) }
                 )
             }
         }
     }
+
+    if (confirmOpen) {
+        ConfirmRemoveDialog(
+            title = "플레이리스트 삭제",
+            message = "선택한 플레이리스트 ${selected.size}개를 삭제할까요?",
+            confirmLabel = "삭제",
+            onConfirm = {
+                store.deleteMany(selected)
+                selected = emptySet()
+                selectMode = false
+                confirmOpen = false
+            },
+            onDismiss = { confirmOpen = false }
+        )
+    }
 }
 
+@OptIn(ExperimentalFoundationApi::class)
 @Composable
 private fun PlaylistCard(
     pl: PlaylistEntity,
     albums: List<Album>,
     store: PlaylistStore,
+    selectMode: Boolean,
+    selected: Boolean,
+    onLongClick: () -> Unit,
     onOpen: () -> Unit
 ) {
     val colors = LocalAppColors.current
@@ -422,8 +535,23 @@ private fun PlaylistCard(
         resolvePlaylist(albums, store.itemsOf(pl.id))
     }
     val cover = resolved.rows.firstOrNull { it.album != null }?.album
-    Column(modifier = Modifier.width(150.dp).clickable { onOpen() }) {
-        PlaylistArt(cover, Modifier.fillMaxWidth().aspectRatio(1f))
+    Column(
+        modifier = Modifier.width(150.dp)
+            .combinedClickable(onClick = onOpen, onLongClick = onLongClick)
+    ) {
+        Box {
+            PlaylistArt(
+                cover,
+                Modifier.fillMaxWidth().aspectRatio(1f).alpha(if (selected) 0.5f else 1f)
+            )
+            if (selectMode) {
+                Checkbox(
+                    checked = selected,
+                    onCheckedChange = null,
+                    modifier = Modifier.align(Alignment.TopStart).padding(8.dp)
+                )
+            }
+        }
         Text(
             pl.name, fontWeight = FontWeight.Bold, fontSize = 14.sp,
             maxLines = 1, overflow = TextOverflow.Ellipsis,
@@ -433,11 +561,15 @@ private fun PlaylistCard(
     }
 }
 
+@OptIn(ExperimentalFoundationApi::class)
 @Composable
 private fun PlaylistListRow(
     pl: PlaylistEntity,
     albums: List<Album>,
     store: PlaylistStore,
+    selectMode: Boolean,
+    selected: Boolean,
+    onLongClick: () -> Unit,
     onOpen: () -> Unit,
     onRename: () -> Unit,
     onDelete: () -> Unit
@@ -449,9 +581,14 @@ private fun PlaylistListRow(
     val cover = resolved.rows.firstOrNull { it.album != null }?.album
     var menuOpen by remember { mutableStateOf(false) }
     Row(
-        modifier = Modifier.fillMaxWidth().clickable { onOpen() }.padding(vertical = 6.dp),
+        modifier = Modifier.fillMaxWidth()
+            .combinedClickable(onClick = onOpen, onLongClick = onLongClick)
+            .padding(vertical = 6.dp),
         verticalAlignment = Alignment.CenterVertically
     ) {
+        if (selectMode) {
+            Checkbox(checked = selected, onCheckedChange = null)
+        }
         PlaylistArt(cover, Modifier.size(56.dp))
         Column(modifier = Modifier.weight(1f).padding(start = 12.dp)) {
             Text(
@@ -460,25 +597,27 @@ private fun PlaylistListRow(
             )
             Text("${resolved.entries.size}곡", fontSize = 12.sp, color = colors.textSecondary)
         }
-        Box {
-            IconButton(onClick = { menuOpen = true }) {
-                Icon(Icons.Filled.MoreVert, contentDescription = "메뉴", tint = colors.textSecondary)
-            }
-            DropdownMenu(expanded = menuOpen, onDismissRequest = { menuOpen = false }) {
-                DropdownMenuItem(
-                    text = { Text("이름 변경") },
-                    onClick = {
-                        menuOpen = false
-                        onRename()
-                    }
-                )
-                DropdownMenuItem(
-                    text = { Text("삭제") },
-                    onClick = {
-                        menuOpen = false
-                        onDelete()
-                    }
-                )
+        if (!selectMode) {
+            Box {
+                IconButton(onClick = { menuOpen = true }) {
+                    Icon(Icons.Filled.MoreVert, contentDescription = "메뉴", tint = colors.textSecondary)
+                }
+                DropdownMenu(expanded = menuOpen, onDismissRequest = { menuOpen = false }) {
+                    DropdownMenuItem(
+                        text = { Text("이름 변경") },
+                        onClick = {
+                            menuOpen = false
+                            onRename()
+                        }
+                    )
+                    DropdownMenuItem(
+                        text = { Text("삭제") },
+                        onClick = {
+                            menuOpen = false
+                            onDelete()
+                        }
+                    )
+                }
             }
         }
     }
@@ -502,6 +641,16 @@ private fun PlaylistDetail(
     }
     val cover = resolved.rows.firstOrNull { it.album != null }?.album
     var menuOpen by remember { mutableStateOf(false) }
+
+    // ---- 선택 모드 상태 (항목 키 = "kind:itemKey") ----
+    var selectMode by remember { mutableStateOf(false) }
+    var selKeys by remember { mutableStateOf<Set<String>>(emptySet()) }
+    var confirmOpen by remember { mutableStateOf(false) }
+    val allSelected = resolved.rows.isNotEmpty() && selKeys.size == resolved.rows.size
+    BackHandler(enabled = selectMode) {
+        selectMode = false
+        selKeys = emptySet()
+    }
 
     LazyColumn(modifier = Modifier.fillMaxSize()) {
         item {
@@ -556,13 +705,39 @@ private fun PlaylistDetail(
                         }
                     }
                 }
-                Row {
-                    TextButton(onClick = {
-                        if (resolved.entries.isNotEmpty()) onPlay(resolved.entries, 0)
-                    }) { Text("▶ 전체 재생", color = colors.accent) }
-                    TextButton(onClick = {
-                        if (resolved.entries.isNotEmpty()) onPlay(resolved.entries.shuffled(), 0)
-                    }) { Text("셔플 재생", color = colors.accent) }
+                if (selectMode) {
+                    SelectionBar(
+                        count = selKeys.size,
+                        allSelected = allSelected,
+                        onToggleAll = {
+                            selKeys = if (allSelected) emptySet()
+                            else resolved.rows.map { "${it.item.kind}:${it.item.itemKey}" }.toSet()
+                        },
+                        onDelete = { confirmOpen = true },
+                        onCancel = {
+                            selectMode = false
+                            selKeys = emptySet()
+                        }
+                    )
+                } else {
+                    Row(
+                        modifier = Modifier.fillMaxWidth(),
+                        verticalAlignment = Alignment.CenterVertically
+                    ) {
+                        TextButton(onClick = {
+                            if (resolved.entries.isNotEmpty()) onPlay(resolved.entries, 0)
+                        }) { Text("▶ 전체 재생", color = colors.accent) }
+                        TextButton(onClick = {
+                            if (resolved.entries.isNotEmpty()) onPlay(resolved.entries.shuffled(), 0)
+                        }) { Text("셔플 재생", color = colors.accent) }
+                        Spacer(modifier = Modifier.weight(1f))
+                        if (resolved.rows.isNotEmpty()) {
+                            TextButton(
+                                onClick = { selectMode = true },
+                                contentPadding = PaddingValues(horizontal = 8.dp)
+                            ) { Text("선택", fontSize = 13.sp, color = colors.accent) }
+                        }
+                    }
                 }
             }
         }
@@ -592,13 +767,30 @@ private fun PlaylistDetail(
                 r.item.kind == 1 -> "앨범 · ${alb.tracks.size}곡"
                 else -> alb.name
             }
+            val rowKey = "${r.item.kind}:${r.item.itemKey}"
+            val rowSelected = rowKey in selKeys
             Row(
                 modifier = Modifier
                     .fillMaxWidth()
-                    .clickable(enabled = r.startIndex >= 0) { onPlay(resolved.entries, r.startIndex) }
+                    .combinedClickable(
+                        enabled = selectMode || r.startIndex >= 0,
+                        onClick = {
+                            if (selectMode) selKeys = selKeys.toggled(rowKey)
+                            else onPlay(resolved.entries, r.startIndex)
+                        },
+                        onLongClick = {
+                            if (!selectMode) {
+                                selectMode = true
+                                selKeys = selKeys + rowKey
+                            }
+                        }
+                    )
                     .padding(vertical = 6.dp),
                 verticalAlignment = Alignment.CenterVertically
             ) {
+                if (selectMode) {
+                    Checkbox(checked = rowSelected, onCheckedChange = null)
+                }
                 PlaylistArt(alb, Modifier.size(48.dp))
                 Column(modifier = Modifier.weight(1f).padding(start = 12.dp)) {
                     Text(
@@ -612,11 +804,31 @@ private fun PlaylistDetail(
                         maxLines = 1, overflow = TextOverflow.Ellipsis
                     )
                 }
-                IconButton(onClick = { store.remove(r.item) }) {
-                    Icon(Icons.Filled.Close, contentDescription = "목록에서 빼기", tint = colors.textSecondary)
+                if (!selectMode) {
+                    IconButton(onClick = { store.remove(r.item) }) {
+                        Icon(Icons.Filled.Close, contentDescription = "목록에서 빼기", tint = colors.textSecondary)
+                    }
                 }
             }
         }
+    }
+
+    if (confirmOpen) {
+        ConfirmRemoveDialog(
+            title = "목록에서 빼기",
+            message = "선택한 항목 ${selKeys.size}개를 \"${pl.name}\"에서 뺄까요?",
+            confirmLabel = "빼기",
+            onConfirm = {
+                val targets = resolved.rows
+                    .filter { "${it.item.kind}:${it.item.itemKey}" in selKeys }
+                    .map { it.item }
+                store.removeMany(targets)
+                selKeys = emptySet()
+                selectMode = false
+                confirmOpen = false
+            },
+            onDismiss = { confirmOpen = false }
+        )
     }
 }
 
