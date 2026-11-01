@@ -1,6 +1,7 @@
 package com.ss2ux.mplater
 
 import android.Manifest
+import android.content.ComponentName
 import android.content.ContentUris
 import android.content.Context
 import android.content.pm.PackageManager
@@ -40,7 +41,9 @@ import androidx.compose.material3.Button
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
+import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
@@ -58,6 +61,12 @@ import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
+import androidx.core.content.ContextCompat
+import androidx.media3.common.MediaItem
+import androidx.media3.common.MediaMetadata
+import androidx.media3.common.Player
+import androidx.media3.session.MediaController
+import androidx.media3.session.SessionToken
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.withContext
 
@@ -179,12 +188,84 @@ fun AppScreen(resumeTick: Int) {
     var selectedPath by remember { mutableStateOf<String?>(null) }
     var permTick by remember { mutableStateOf(0) }
 
+    // ---- 재생 상태 ----
+    var controller by remember { mutableStateOf<MediaController?>(null) }
+    var nowTitle by remember { mutableStateOf<String?>(null) }
+    var nowArtist by remember { mutableStateOf("") }
+    var nowId by remember { mutableStateOf<String?>(null) }
+    var isPlaying by remember { mutableStateOf(false) }
+
+    DisposableEffect(Unit) {
+        val listener = object : Player.Listener {
+            override fun onEvents(player: Player, events: Player.Events) {
+                nowTitle = player.mediaMetadata.title?.toString()
+                nowArtist = player.mediaMetadata.artist?.toString() ?: ""
+                nowId = player.currentMediaItem?.mediaId
+                isPlaying = player.isPlaying
+            }
+        }
+        val token = SessionToken(context, ComponentName(context, PlaybackService::class.java))
+        val future = MediaController.Builder(context, token).buildAsync()
+        future.addListener({
+            try {
+                val c = future.get()
+                c.addListener(listener)
+                controller = c
+                nowTitle = c.mediaMetadata.title?.toString()
+                nowArtist = c.mediaMetadata.artist?.toString() ?: ""
+                nowId = c.currentMediaItem?.mediaId
+                isPlaying = c.isPlaying
+            } catch (e: Exception) {
+                Toast.makeText(context, "재생 서비스 연결 실패: ${e.message}", Toast.LENGTH_LONG).show()
+            }
+        }, ContextCompat.getMainExecutor(context))
+        onDispose {
+            controller?.removeListener(listener)
+            MediaController.releaseFuture(future)
+            controller = null
+        }
+    }
+
+    fun playAlbum(album: Album, index: Int) {
+        val c = controller ?: return
+        val items = album.tracks.map { t ->
+            MediaItem.Builder()
+                .setMediaId(t.id.toString())
+                .setUri(t.uri)
+                .setMediaMetadata(
+                    MediaMetadata.Builder()
+                        .setTitle(t.title)
+                        .setArtist(t.artist.ifBlank { album.artist })
+                        .setAlbumTitle(album.name)
+                        .build()
+                )
+                .build()
+        }
+        c.setMediaItems(items, index, 0L)
+        c.prepare()
+        c.play()
+    }
+
+    // ---- 권한 ----
     val permission = if (Build.VERSION.SDK_INT >= 33)
         Manifest.permission.READ_MEDIA_AUDIO else Manifest.permission.READ_EXTERNAL_STORAGE
 
     val permLauncher = rememberLauncherForActivityResult(
         ActivityResultContracts.RequestPermission()
     ) { permTick++ }
+
+    val notifLauncher = rememberLauncherForActivityResult(
+        ActivityResultContracts.RequestPermission()
+    ) { }
+
+    LaunchedEffect(Unit) {
+        if (Build.VERSION.SDK_INT >= 33 &&
+            context.checkSelfPermission(Manifest.permission.POST_NOTIFICATIONS)
+            != PackageManager.PERMISSION_GRANTED
+        ) {
+            notifLauncher.launch(Manifest.permission.POST_NOTIFICATIONS)
+        }
+    }
 
     val folderLauncher = rememberLauncherForActivityResult(
         ActivityResultContracts.OpenDocumentTree()
@@ -242,7 +323,7 @@ fun AppScreen(resumeTick: Int) {
                 columns = GridCells.Adaptive(150.dp),
                 horizontalArrangement = Arrangement.spacedBy(12.dp),
                 verticalArrangement = Arrangement.spacedBy(16.dp),
-                modifier = Modifier.fillMaxSize()
+                modifier = Modifier.fillMaxWidth().weight(1f)
             ) {
                 items(albums, key = { it.path }) { album ->
                     Column(modifier = Modifier.clickable { selectedPath = album.path }) {
@@ -268,10 +349,15 @@ fun AppScreen(resumeTick: Int) {
                     Text("${selected.tracks.size}곡", color = Color.Gray, fontSize = 12.sp)
                 }
             }
-            LazyColumn(modifier = Modifier.fillMaxSize().padding(top = 12.dp)) {
-                items(selected.tracks, key = { it.id }) { t ->
+            LazyColumn(modifier = Modifier.fillMaxWidth().weight(1f).padding(top = 12.dp)) {
+                items(selected.tracks.size) { index ->
+                    val t = selected.tracks[index]
+                    val isCurrent = nowId == t.id.toString()
                     Row(
-                        modifier = Modifier.fillMaxWidth().padding(vertical = 10.dp),
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .clickable { playAlbum(selected, index) }
+                            .padding(vertical = 12.dp),
                         verticalAlignment = Alignment.CenterVertically
                     ) {
                         Text(
@@ -280,10 +366,43 @@ fun AppScreen(resumeTick: Int) {
                         )
                         Text(
                             t.title, modifier = Modifier.weight(1f),
-                            maxLines = 1, overflow = TextOverflow.Ellipsis
+                            maxLines = 1, overflow = TextOverflow.Ellipsis,
+                            fontWeight = if (isCurrent) FontWeight.Bold else FontWeight.Normal,
+                            color = if (isCurrent) Color(0xFF1565C0) else Color.Unspecified
                         )
                         Text(formatTime(t.durationMs), color = Color.Gray, fontSize = 12.sp)
                     }
+                }
+            }
+        }
+
+        // ---- 미니 플레이어 ----
+        if (nowTitle != null) {
+            Surface(
+                shape = RoundedCornerShape(32.dp),
+                color = Color(0xFFEDEDED),
+                modifier = Modifier.fillMaxWidth().padding(vertical = 8.dp)
+            ) {
+                Row(
+                    modifier = Modifier.padding(start = 20.dp, end = 8.dp, top = 6.dp, bottom = 6.dp),
+                    verticalAlignment = Alignment.CenterVertically
+                ) {
+                    Column(modifier = Modifier.weight(1f)) {
+                        Text(
+                            nowTitle ?: "", fontWeight = FontWeight.Bold, fontSize = 14.sp,
+                            maxLines = 1, overflow = TextOverflow.Ellipsis
+                        )
+                        Text(
+                            nowArtist, fontSize = 12.sp, color = Color.Gray,
+                            maxLines = 1, overflow = TextOverflow.Ellipsis
+                        )
+                    }
+                    TextButton(onClick = { controller?.seekToPreviousMediaItem() }) { Text("⏮") }
+                    TextButton(onClick = {
+                        val c = controller ?: return@TextButton
+                        if (c.isPlaying) c.pause() else c.play()
+                    }) { Text(if (isPlaying) "⏸" else "▶") }
+                    TextButton(onClick = { controller?.seekToNextMediaItem() }) { Text("⏭") }
                 }
             }
         }
