@@ -28,6 +28,7 @@ import androidx.compose.foundation.lazy.grid.items
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.filled.Add
 import androidx.compose.material.icons.filled.Favorite
 import androidx.compose.material.icons.filled.FavoriteBorder
 import androidx.compose.material.icons.filled.Pause
@@ -217,7 +218,7 @@ fun ArtistGrid(
 }
 
 /**
- * 앨범 상세: 큰 앨범아트 + 아래에 앨범명/아티스트(길면 옆으로 흘러가며 표시) + 앨범 좋아요 하트,
+ * 앨범 상세: 가운데 큰 앨범아트 + 아래에 앨범명/아티스트(길면 흘러감) + 하트(앨범 좋아요) + ＋(플레이리스트에 담기),
  * 그 아래 곡 목록. 머리 부분은 곡 목록과 함께 스크롤됨.
  */
 @OptIn(ExperimentalFoundationApi::class)
@@ -227,6 +228,7 @@ fun AlbumDetail(
     nowId: String?,
     liked: Boolean,
     onToggleLike: () -> Unit,
+    onAddToPlaylist: () -> Unit,
     onPlay: (Int) -> Unit,
     modifier: Modifier = Modifier
 ) {
@@ -234,19 +236,20 @@ fun AlbumDetail(
     LazyColumn(modifier = modifier.fillMaxSize()) {
         item {
             Column(modifier = Modifier.fillMaxWidth().padding(bottom = 8.dp)) {
-                AlbumArt(
-                    album,
-                    Modifier
-                        .fillMaxWidth(0.62f)
-                        .widthIn(max = 260.dp)
-                        .aspectRatio(1f)
-                )
+                Box(modifier = Modifier.fillMaxWidth(), contentAlignment = Alignment.Center) {
+                    AlbumArt(
+                        album,
+                        Modifier
+                            .fillMaxWidth(0.62f)
+                            .widthIn(max = 260.dp)
+                            .aspectRatio(1f)
+                    )
+                }
                 Row(
                     modifier = Modifier.fillMaxWidth().padding(top = 12.dp),
                     verticalAlignment = Alignment.CenterVertically
                 ) {
                     Column(modifier = Modifier.weight(1f)) {
-                        // 이름이 길면 말줄임(…) 대신 옆으로 천천히 흘러감 (짧으면 가만히 있음)
                         Text(
                             album.name,
                             fontSize = 20.sp,
@@ -282,6 +285,13 @@ fun AlbumDetail(
                             imageVector = if (liked) Icons.Filled.Favorite else Icons.Filled.FavoriteBorder,
                             contentDescription = if (liked) "앨범 좋아요 해제" else "앨범 좋아요",
                             tint = if (liked) LikeColor else colors.textPrimary
+                        )
+                    }
+                    IconButton(onClick = onAddToPlaylist) {
+                        Icon(
+                            imageVector = Icons.Filled.Add,
+                            contentDescription = "앨범을 플레이리스트에 담기",
+                            tint = colors.textPrimary
                         )
                     }
                 }
