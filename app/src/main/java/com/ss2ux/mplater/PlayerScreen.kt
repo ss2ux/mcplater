@@ -29,6 +29,7 @@ import androidx.compose.foundation.layout.aspectRatio
 import androidx.compose.foundation.layout.fillMaxHeight
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.itemsIndexed
@@ -95,8 +96,8 @@ fun PlayerScreen(
 
     val cues = subtitle?.cues ?: emptyList()
     val idx = if (cues.isEmpty()) -1 else findCueIndex(cues, positionMs)
-    // 현재 줄이 이미 끝났으면(자막 사이 공백) 강조하지 않음
-    val active = idx >= 0 && positionMs < cues[idx].endMs
+    // 다음 자막이 시작되기 전까지는 직전 줄의 강조를 그대로 유지 (첫 자막 전에는 강조 없음)
+    val active = idx >= 0
     val onSeek: (Long) -> Unit = { ms -> controller?.seekTo(ms) }
 
     BackHandler {
@@ -105,23 +106,27 @@ fun PlayerScreen(
 
     Surface(modifier = Modifier.fillMaxSize(), color = colors.background) {
         if (landscape) {
-            // ---- 가로: 왼쪽 큰 앨범아트 / 오른쪽 자막 + 컨트롤 ----
-            Row(modifier = Modifier.fillMaxSize().padding(16.dp)) {
+            // ---- 가로: 왼쪽 큰 앨범아트 / 오른쪽 자막 + 컨트롤 (컨트롤은 압축형) ----
+            Row(modifier = Modifier.fillMaxSize().padding(horizontal = 16.dp, vertical = 8.dp)) {
                 BigArt(album, track, Modifier.fillMaxHeight().aspectRatio(1f))
                 Column(
                     modifier = Modifier.weight(1f).fillMaxHeight().padding(start = 16.dp)
                 ) {
                     Row(verticalAlignment = Alignment.CenterVertically) {
-                        TextButton(onClick = onClose) {
-                            Text("⌄", fontSize = 28.sp, color = colors.textPrimary)
-                        }
+                        Text(
+                            "⌄", fontSize = 24.sp, color = colors.textPrimary,
+                            modifier = Modifier
+                                .clip(RoundedCornerShape(8.dp))
+                                .clickable { onClose() }
+                                .padding(horizontal = 12.dp, vertical = 2.dp)
+                        )
                         Column(modifier = Modifier.weight(1f)) {
                             Text(
-                                title, fontSize = 16.sp, fontWeight = FontWeight.Bold,
+                                title, fontSize = 15.sp, fontWeight = FontWeight.Bold,
                                 maxLines = 1, overflow = TextOverflow.Ellipsis
                             )
                             Text(
-                                artist, fontSize = 12.sp, color = colors.textSecondary,
+                                artist, fontSize = 11.sp, color = colors.textSecondary,
                                 maxLines = 1, overflow = TextOverflow.Ellipsis
                             )
                         }
@@ -136,7 +141,7 @@ fun PlayerScreen(
                             Text(subtitleStatus, fontSize = 13.sp, color = colors.textSecondary)
                         }
                     }
-                    PlayerControls(controller, isPlaying, positionMs, durationMs)
+                    PlayerControls(controller, isPlaying, positionMs, durationMs, compact = true)
                 }
             }
         } else {
@@ -212,7 +217,7 @@ fun PlayerScreen(
                         }
                     }
                 }
-                PlayerControls(controller, isPlaying, positionMs, durationMs)
+                PlayerControls(controller, isPlaying, positionMs, durationMs, compact = false)
             }
         }
     }
@@ -271,7 +276,7 @@ fun MiniLyrics(
     }
 }
 
-/** 전체 자막 목록. 현재 줄 강조 + 자동 스크롤, 줄을 누르면 그 시점으로 이동 */
+/** 전체 자막 목록. 현재 줄 강조 + 자동 스크롤(현재 줄을 위쪽 35% 지점에), 줄을 누르면 그 시점으로 이동 */
 @Composable
 fun LyricsList(
     cues: List<Cue>,
@@ -295,7 +300,9 @@ fun LyricsList(
     LaunchedEffect(idx) {
         if (idx < 0) return@LaunchedEffect
         if (SystemClock.elapsedRealtime() - lastUserTouch[0] < 4000L) return@LaunchedEffect
-        listState.animateScrollToItem((idx - 2).coerceAtLeast(0))
+        // 목록 높이의 35%만큼 위에 여유를 두고 현재 줄을 맞춤 (낮은 화면에서도 잘리지 않게)
+        val vh = listState.layoutInfo.viewportSize.height
+        listState.animateScrollToItem(idx, -(vh * 0.35f).toInt())
     }
 
     LazyColumn(
@@ -332,49 +339,101 @@ fun LyricsList(
     }
 }
 
-/** 재생 바 + 이전/재생/다음 */
+/** 재생 바 + 이전/재생/다음. compact = true(가로 화면)이면 높이를 최소로 줄인 배치 */
 @Composable
 fun PlayerControls(
     controller: MediaController?,
     isPlaying: Boolean,
     positionMs: Long,
-    durationMs: Long
+    durationMs: Long,
+    compact: Boolean
 ) {
     val colors = LocalAppColors.current
     var dragging by remember { mutableStateOf<Float?>(null) }
     val max = durationMs.coerceAtLeast(1L).toFloat()
-    Column(modifier = Modifier.fillMaxWidth()) {
-        Slider(
-            value = (dragging ?: positionMs.toFloat()).coerceIn(0f, max),
-            onValueChange = { dragging = it },
-            onValueChangeFinished = {
-                val d = dragging
-                if (d != null) controller?.seekTo(d.toLong())
-                dragging = null
-            },
-            valueRange = 0f..max
-        )
-        Row(
-            modifier = Modifier.fillMaxWidth().padding(horizontal = 16.dp),
-            horizontalArrangement = Arrangement.SpaceBetween
-        ) {
-            Text(formatTime(dragging?.toLong() ?: positionMs), fontSize = 12.sp, color = colors.textSecondary)
-            Text(formatTime(durationMs), fontSize = 12.sp, color = colors.textSecondary)
-        }
-        Row(
-            modifier = Modifier.fillMaxWidth(),
-            horizontalArrangement = Arrangement.Center,
-            verticalAlignment = Alignment.CenterVertically
-        ) {
-            TextButton(onClick = { controller?.seekToPreviousMediaItem() }) {
-                Text("⏮", fontSize = 28.sp)
+    val curText = formatTime(dragging?.toLong() ?: positionMs)
+    val totalText = formatTime(durationMs)
+
+    if (compact) {
+        Column(modifier = Modifier.fillMaxWidth()) {
+            Row(
+                modifier = Modifier.fillMaxWidth(),
+                verticalAlignment = Alignment.CenterVertically
+            ) {
+                Text(curText, fontSize = 11.sp, color = colors.textSecondary)
+                Slider(
+                    value = (dragging ?: positionMs.toFloat()).coerceIn(0f, max),
+                    onValueChange = { dragging = it },
+                    onValueChangeFinished = {
+                        val d = dragging
+                        if (d != null) controller?.seekTo(d.toLong())
+                        dragging = null
+                    },
+                    valueRange = 0f..max,
+                    modifier = Modifier.weight(1f).height(32.dp).padding(horizontal = 8.dp)
+                )
+                Text(totalText, fontSize = 11.sp, color = colors.textSecondary)
             }
-            TextButton(onClick = {
-                val c = controller ?: return@TextButton
-                if (c.isPlaying) c.pause() else c.play()
-            }) { Text(if (isPlaying) "⏸" else "▶", fontSize = 36.sp) }
-            TextButton(onClick = { controller?.seekToNextMediaItem() }) {
-                Text("⏭", fontSize = 28.sp)
+            Row(
+                modifier = Modifier.fillMaxWidth(),
+                horizontalArrangement = Arrangement.Center,
+                verticalAlignment = Alignment.CenterVertically
+            ) {
+                val pad = PaddingValues(horizontal = 20.dp, vertical = 0.dp)
+                TextButton(
+                    onClick = { controller?.seekToPreviousMediaItem() },
+                    contentPadding = pad,
+                    modifier = Modifier.height(40.dp)
+                ) { Text("⏮", fontSize = 22.sp) }
+                TextButton(
+                    onClick = {
+                        val c = controller ?: return@TextButton
+                        if (c.isPlaying) c.pause() else c.play()
+                    },
+                    contentPadding = pad,
+                    modifier = Modifier.height(40.dp)
+                ) { Text(if (isPlaying) "⏸" else "▶", fontSize = 26.sp) }
+                TextButton(
+                    onClick = { controller?.seekToNextMediaItem() },
+                    contentPadding = pad,
+                    modifier = Modifier.height(40.dp)
+                ) { Text("⏭", fontSize = 22.sp) }
+            }
+        }
+    } else {
+        Column(modifier = Modifier.fillMaxWidth()) {
+            Slider(
+                value = (dragging ?: positionMs.toFloat()).coerceIn(0f, max),
+                onValueChange = { dragging = it },
+                onValueChangeFinished = {
+                    val d = dragging
+                    if (d != null) controller?.seekTo(d.toLong())
+                    dragging = null
+                },
+                valueRange = 0f..max
+            )
+            Row(
+                modifier = Modifier.fillMaxWidth().padding(horizontal = 16.dp),
+                horizontalArrangement = Arrangement.SpaceBetween
+            ) {
+                Text(curText, fontSize = 12.sp, color = colors.textSecondary)
+                Text(totalText, fontSize = 12.sp, color = colors.textSecondary)
+            }
+            Row(
+                modifier = Modifier.fillMaxWidth(),
+                horizontalArrangement = Arrangement.Center,
+                verticalAlignment = Alignment.CenterVertically
+            ) {
+                TextButton(onClick = { controller?.seekToPreviousMediaItem() }) {
+                    Text("⏮", fontSize = 28.sp)
+                }
+                TextButton(onClick = {
+                    val c = controller ?: return@TextButton
+                    if (c.isPlaying) c.pause() else c.play()
+                }) { Text(if (isPlaying) "⏸" else "▶", fontSize = 36.sp) }
+                TextButton(onClick = { controller?.seekToNextMediaItem() }) {
+                    Text("⏭", fontSize = 28.sp)
+                }
             }
         }
     }
