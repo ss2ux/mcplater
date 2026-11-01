@@ -3,6 +3,7 @@ package com.ss2ux.mplater
 import android.graphics.Bitmap
 import androidx.compose.animation.Crossfade
 import androidx.compose.animation.animateColorAsState
+import androidx.compose.animation.core.Animatable
 import androidx.compose.animation.core.LinearEasing
 import androidx.compose.animation.core.animateFloatAsState
 import androidx.compose.animation.core.tween
@@ -69,6 +70,7 @@ import androidx.compose.ui.graphics.PathMeasure
 import androidx.compose.ui.graphics.StrokeCap
 import androidx.compose.ui.graphics.drawscope.Stroke
 import androidx.compose.ui.graphics.asImageBitmap
+import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.text.font.FontWeight
@@ -168,6 +170,21 @@ fun SortRow(
     }
 }
 
+/**
+ * 정렬이 바뀌면(key가 바뀌면) 목록이 투명에서 부드럽게 나타나도록 하는 값.
+ * 카드가 이동하는 애니메이션이 아니라 페이드라서 앨범아트가 겹치지 않음. 처음 열 때는 효과 없음.
+ */
+@Composable
+private fun rememberFadeIn(key: Any?): Animatable<Float, androidx.compose.animation.core.AnimationVector1D> {
+    val first = remember { booleanArrayOf(true) }
+    val anim = remember(key) { Animatable(if (first[0]) 1f else 0f) }
+    first[0] = false
+    LaunchedEffect(anim) {
+        if (anim.value < 1f) anim.animateTo(1f, tween(280))
+    }
+    return anim
+}
+
 /** 앨범 카드 그리드 (정렬이 바뀌면 카드가 부드럽게 자리를 옮김) */
 @OptIn(ExperimentalFoundationApi::class)
 @Composable
@@ -177,10 +194,12 @@ fun AlbumGrid(
     onClick: (Album) -> Unit,
     modifier: Modifier = Modifier,
     state: LazyGridState = rememberLazyGridState(),
-    showIndex: Boolean = false   // 이름 순일 때만 true로 넘김 (인덱스 바 표시)
+    showIndex: Boolean = false,  // 이름 순일 때만 true로 넘김 (인덱스 바 표시)
+    fadeKey: Any? = null         // 정렬 값 등. 바뀌면 목록이 부드럽게 나타남
 ) {
     val colors = LocalAppColors.current
     val scope = rememberCoroutineScope()
+    val fade = rememberFadeIn(fadeKey)
     val firstIdx = remember(albums, showIndex) {
         if (showIndex) firstIndexByLabel(albums.map { it.name }) else LinkedHashMap<String, Int>()
     }
@@ -198,7 +217,7 @@ fun AlbumGrid(
             horizontalArrangement = Arrangement.spacedBy(12.dp),
             verticalArrangement = Arrangement.spacedBy(16.dp),
             contentPadding = PaddingValues(end = if (firstIdx.size >= 4) 14.dp else 0.dp),
-            modifier = Modifier.fillMaxSize()
+            modifier = Modifier.fillMaxSize().graphicsLayer { alpha = fade.value }
         ) {
             items(albums, key = { it.path }) { album ->
                 Column(
@@ -230,9 +249,11 @@ fun ArtistGrid(
     coverPrefix: String,
     modifier: Modifier = Modifier,
     state: LazyGridState = rememberLazyGridState(),
-    showIndex: Boolean = false   // 이름 순일 때만 true로 넘김 (인덱스 바 표시)
+    showIndex: Boolean = false,  // 이름 순일 때만 true로 넘김 (인덱스 바 표시)
+    fadeKey: Any? = null         // 정렬 값 등. 바뀌면 목록이 부드럽게 나타남
 ) {
     val colors = LocalAppColors.current
+    val fade = rememberFadeIn(fadeKey)
     val covers = rememberCoverStore()
     val scope = rememberCoroutineScope()
     var pickGroup by remember { mutableStateOf<ArtistGroup?>(null) }
@@ -253,7 +274,7 @@ fun ArtistGrid(
             horizontalArrangement = Arrangement.spacedBy(12.dp),
             verticalArrangement = Arrangement.spacedBy(16.dp),
             contentPadding = PaddingValues(end = if (firstIdx.size >= 4) 14.dp else 0.dp),
-            modifier = Modifier.fillMaxSize()
+            modifier = Modifier.fillMaxSize().graphicsLayer { alpha = fade.value }
         ) {
             items(groups, key = { it.name }) { g ->
                 // 대표 앨범: 내가 고른 앨범, 안 골랐으면 가장 최신 앨범. 길게 누르면 고르기 창
