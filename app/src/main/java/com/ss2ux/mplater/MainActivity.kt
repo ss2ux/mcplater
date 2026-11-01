@@ -53,7 +53,6 @@ import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
-import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
@@ -117,6 +116,7 @@ fun AppScreen(resumeTick: Int, themeIdx: Int, onTheme: (Int) -> Unit) {
     val context = LocalContext.current
     val colors = LocalAppColors.current
     val prefs = remember { context.getSharedPreferences("prefs", Context.MODE_PRIVATE) }
+    val likes = remember { LikeStore(context) }
     var folder by remember { mutableStateOf(prefs.getString("folder", null)) }
     var treeUri by remember { mutableStateOf(prefs.getString("treeUri", null)) }
     var albums by remember { mutableStateOf<List<Album>>(emptyList()) }
@@ -306,6 +306,8 @@ fun AppScreen(resumeTick: Int, themeIdx: Int, onTheme: (Int) -> Unit) {
     val nowTrack = remember(nowId, nowAlbum) {
         nowAlbum?.tracks?.firstOrNull { it.id.toString() == nowId }
     }
+    // 지금 재생 중인 곡이 좋아요 상태인지 (좋아요 상태가 바뀌면 자동으로 다시 계산됨)
+    val nowLiked = nowAlbum != null && nowTrack != null && likes.isTrackLiked(nowAlbum, nowTrack)
 
     // ---- 정렬된 목록 ----
     val sortedAlbums = remember(albums, albumSortIdx) {
@@ -415,6 +417,8 @@ fun AppScreen(resumeTick: Int, themeIdx: Int, onTheme: (Int) -> Unit) {
                     detailAlbum != null -> AlbumDetail(
                         album = detailAlbum,
                         nowId = nowId,
+                        liked = likes.isAlbumLiked(detailAlbum),
+                        onToggleLike = { likes.toggleAlbum(detailAlbum) },
                         onPlay = { index -> playAlbum(detailAlbum, index) },
                         modifier = Modifier.fillMaxSize()
                     )
@@ -477,8 +481,16 @@ fun AppScreen(resumeTick: Int, themeIdx: Int, onTheme: (Int) -> Unit) {
                             modifier = Modifier.weight(1f).fillMaxWidth()
                         )
                     }
-                    // 5) 좋아요 / 플레이리스트 (다음 단계에서 구현)
-                    s.tab == 0 -> PlaceholderTab("좋아요는 다음 단계에서 만듭니다")
+                    // 5) 좋아요 탭
+                    s.tab == 0 -> LikedTab(
+                        albums = albums,
+                        likes = likes,
+                        nowId = nowId,
+                        onOpenAlbum = { selectedPath = it.path },
+                        onPlayTrack = { a, i -> playAlbum(a, i) },
+                        modifier = Modifier.fillMaxSize()
+                    )
+                    // 6) 플레이리스트 (다음 단계에서 구현)
                     else -> PlaceholderTab("플레이리스트는 다음 단계에서 만듭니다")
                 }
             }
@@ -513,6 +525,12 @@ fun AppScreen(resumeTick: Int, themeIdx: Int, onTheme: (Int) -> Unit) {
                 title = nowTitle ?: "",
                 artist = nowArtist,
                 isPlaying = isPlaying,
+                liked = nowLiked,
+                onToggleLike = {
+                    val a = nowAlbum
+                    val t = nowTrack
+                    if (a != null && t != null) likes.toggleTrack(a, t)
+                },
                 subtitle = subtitle,
                 subtitleStatus = subtitleStatus,
                 onClose = { showPlayer = false }
