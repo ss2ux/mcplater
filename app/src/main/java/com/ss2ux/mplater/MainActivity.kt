@@ -578,6 +578,7 @@ fun AppScreen(resumeTick: Int, themeIdx: Int, onTheme: (Int) -> Unit) {
                         ArtistGrid(
                             groups = groups,
                             onClick = { selectedArtist = it.name },
+                            coverPrefix = if (isArtistTab) "artist" else "genre",
                             modifier = Modifier.weight(1f).fillMaxWidth(),
                             state = if (isArtistTab) artistGridState else genreGridState
                         )
