@@ -70,13 +70,18 @@ val TAB_TITLES = listOf("좋아요", "앨범", "아티스트", "장르", "플레
 
 /** 가로 스크롤 텍스트 탭. 선택된 탭은 크고 진하게 (부드럽게 변함) */
 @Composable
-fun LibraryTabs(selected: Int, onSelect: (Int) -> Unit) {
+fun LibraryTabs(
+    selected: Int,
+    order: List<Int> = TAB_TITLES.indices.toList(),
+    onSelect: (Int) -> Unit
+) {
     val colors = LocalAppColors.current
     Row(
         modifier = Modifier.fillMaxWidth().horizontalScroll(rememberScrollState()),
         verticalAlignment = Alignment.Bottom
     ) {
-        TAB_TITLES.forEachIndexed { i, title ->
+        order.forEach { i ->
+            val title = TAB_TITLES[i]
             val sel = i == selected
             val size by animateFloatAsState(
                 targetValue = if (sel) 26f else 18f,
