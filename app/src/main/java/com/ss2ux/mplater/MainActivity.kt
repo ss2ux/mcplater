@@ -38,6 +38,7 @@ import androidx.compose.foundation.lazy.grid.GridCells
 import androidx.compose.foundation.lazy.grid.LazyVerticalGrid
 import androidx.compose.foundation.lazy.grid.items
 import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.foundation.text.selection.SelectionContainer
 import androidx.compose.material3.Button
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Surface
@@ -170,6 +171,18 @@ class MainActivity : ComponentActivity() {
 
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
+        // 앱이 죽으면 오류 내용을 저장해 두었다가 다음 실행 때 화면에 보여줌
+        val crashPrefs = getSharedPreferences("prefs", Context.MODE_PRIVATE)
+        val oldHandler = Thread.getDefaultUncaughtExceptionHandler()
+        Thread.setDefaultUncaughtExceptionHandler { t, e ->
+            try {
+                crashPrefs.edit()
+                    .putString("lastCrash", android.util.Log.getStackTraceString(e).take(3500))
+                    .commit()
+            } catch (ignored: Throwable) {
+            }
+            oldHandler?.uncaughtException(t, e)
+        }
         setContent {
             MaterialTheme {
                 Surface(modifier = Modifier.fillMaxSize()) {
@@ -194,6 +207,7 @@ fun AppScreen(resumeTick: Int) {
     var albums by remember { mutableStateOf<List<Album>>(emptyList()) }
     var selectedPath by remember { mutableStateOf<String?>(null) }
     var permTick by remember { mutableStateOf(0) }
+    var lastCrash by remember { mutableStateOf(prefs.getString("lastCrash", null)) }
 
     // ---- 재생 상태 ----
     var controller by remember { mutableStateOf<MediaController?>(null) }
@@ -386,6 +400,26 @@ fun AppScreen(resumeTick: Int) {
             color = Color.Gray,
             modifier = Modifier.padding(bottom = 8.dp)
         )
+
+        val crash = lastCrash
+        if (crash != null) {
+            Surface(
+                shape = RoundedCornerShape(12.dp),
+                color = Color(0xFFFFEBEE),
+                modifier = Modifier.fillMaxWidth().padding(bottom = 8.dp)
+            ) {
+                Column(modifier = Modifier.padding(12.dp)) {
+                    Text("직전 강제종료 로그 (길게 눌러 복사)", fontSize = 12.sp, fontWeight = FontWeight.Bold)
+                    SelectionContainer {
+                        Text(crash.take(1500), fontSize = 10.sp)
+                    }
+                    TextButton(onClick = {
+                        prefs.edit().remove("lastCrash").apply()
+                        lastCrash = null
+                    }) { Text("닫기") }
+                }
+            }
+        }
 
         if (selected == null) {
             LazyVerticalGrid(
