@@ -4,6 +4,16 @@ plugins {
     id("com.google.devtools.ksp")
 }
 
+// 모든 빌드가 같은 키로 서명되게 함 (그래야 덮어 설치가 되고 앱 데이터가 유지됨)
+val sharedKeyText = file("debug.keystore.b64")
+val sharedKeyFile = layout.buildDirectory.file("shared-debug.keystore").get().asFile
+if (sharedKeyText.exists()) {
+    sharedKeyFile.parentFile.mkdirs()
+    sharedKeyFile.writeBytes(
+        java.util.Base64.getMimeDecoder().decode(sharedKeyText.readText().trim())
+    )
+}
+
 android {
     namespace = "com.ss2ux.mplater"
     compileSdk = 34
@@ -14,6 +24,17 @@ android {
         targetSdk = 34
         versionCode = 1
         versionName = "0.1"
+    }
+
+    signingConfigs {
+        getByName("debug") {
+            if (sharedKeyText.exists()) {
+                storeFile = sharedKeyFile
+                storePassword = "android"
+                keyAlias = "androiddebugkey"
+                keyPassword = "android"
+            }
+        }
     }
 
     buildFeatures { compose = true }
