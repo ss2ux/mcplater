@@ -36,6 +36,8 @@ import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.text.selection.SelectionContainer
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.filled.MoreVert
+import androidx.compose.material.icons.filled.Search
+import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.DropdownMenu
 import androidx.compose.material3.DropdownMenuItem
 import androidx.compose.material3.Icon
@@ -54,6 +56,7 @@ import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.platform.LocalFocusManager
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
@@ -115,6 +118,7 @@ class MainActivity : ComponentActivity() {
 fun AppScreen(resumeTick: Int, themeIdx: Int, onTheme: (Int) -> Unit) {
     val context = LocalContext.current
     val colors = LocalAppColors.current
+    val focusManager = LocalFocusManager.current
     val prefs = remember { context.getSharedPreferences("prefs", Context.MODE_PRIVATE) }
     val likes = remember { LikeStore(context) }
     val playlists = remember { PlaylistStore(context) }
@@ -125,9 +129,15 @@ fun AppScreen(resumeTick: Int, themeIdx: Int, onTheme: (Int) -> Unit) {
     var permTick by remember { mutableStateOf(0) }
     var lastCrash by remember { mutableStateOf(prefs.getString("lastCrash", null)) }
     var menuOpen by remember { mutableStateOf(false) }
+    var orderDialog by remember { mutableStateOf(false) }
+    var statusDialog by remember { mutableStateOf(false) }
 
     // ---- 화면 상태 ----
-    var tab by rememberSaveable { mutableStateOf(1) }                    // 0좋아요 1앨범 2아티스트 3앨범아티스트 4플레이리스트
+    // 탭 번호는 고정 (0좋아요 1앨범 2아티스트 3장르 4플레이리스트), 화면에 보이는 순서만 tabOrder로 바뀜
+    var tabOrder by remember { mutableStateOf(loadTabOrder(prefs)) }
+    var tab by rememberSaveable { mutableStateOf(tabOrder.first()) }     // SEARCH_TAB(99)이면 검색 화면
+    var lastTab by rememberSaveable { mutableStateOf(tabOrder.first()) } // 검색을 닫으면 돌아갈 탭
+    var query by rememberSaveable { mutableStateOf("") }
     var selectedArtist by rememberSaveable { mutableStateOf<String?>(null) }
     var selectedPath by rememberSaveable { mutableStateOf<String?>(null) }
     var showPlayer by rememberSaveable { mutableStateOf(false) }
@@ -332,6 +342,11 @@ fun AppScreen(resumeTick: Int, themeIdx: Int, onTheme: (Int) -> Unit) {
     BackHandler(enabled = (selectedPath != null || selectedArtist != null) && !showPlayer) {
         if (selectedPath != null) selectedPath = null else selectedArtist = null
     }
+    // 뒤로가기: 검색 화면 -> 원래 탭
+    BackHandler(enabled = tab == SEARCH_TAB && selectedPath == null && !showPlayer) {
+        focusManager.clearFocus()
+        tab = lastTab
+    }
 
     Box(modifier = Modifier.fillMaxSize()) {
         Column(modifier = Modifier.fillMaxSize().padding(horizontal = 16.dp)) {
@@ -341,30 +356,56 @@ fun AppScreen(resumeTick: Int, themeIdx: Int, onTheme: (Int) -> Unit) {
                 horizontalArrangement = Arrangement.SpaceBetween
             ) {
                 Text("Own Music Player", fontSize = 24.sp, fontWeight = FontWeight.Bold)
-                Box {
-                    IconButton(onClick = { menuOpen = true }) {
-                        Icon(Icons.Filled.MoreVert, contentDescription = "메뉴")
+                Row(verticalAlignment = Alignment.CenterVertically) {
+                    IconButton(onClick = {
+                        if (tab != SEARCH_TAB) {
+                            lastTab = tab
+                            tab = SEARCH_TAB
+                            selectedArtist = null
+                            selectedPath = null
+                        }
+                    }) {
+                        Icon(Icons.Filled.Search, contentDescription = "검색")
                     }
-                    DropdownMenu(expanded = menuOpen, onDismissRequest = { menuOpen = false }) {
-                        DropdownMenuItem(
-                            text = { Text("폴더 선택") },
-                            onClick = {
-                                menuOpen = false
-                                folderLauncher.launch(null)
-                            }
-                        )
-                        Text(
-                            "테마", fontSize = 12.sp, color = colors.textSecondary,
-                            modifier = Modifier.padding(horizontal = 12.dp, vertical = 4.dp)
-                        )
-                        ThemeMode.values().forEachIndexed { i, m ->
+                    Box {
+                        IconButton(onClick = { menuOpen = true }) {
+                            Icon(Icons.Filled.MoreVert, contentDescription = "메뉴")
+                        }
+                        DropdownMenu(expanded = menuOpen, onDismissRequest = { menuOpen = false }) {
                             DropdownMenuItem(
-                                text = { Text((if (i == themeIdx) "● " else "○ ") + m.label) },
+                                text = { Text("폴더 선택") },
                                 onClick = {
                                     menuOpen = false
-                                    onTheme(i)
+                                    folderLauncher.launch(null)
                                 }
                             )
+                            DropdownMenuItem(
+                                text = { Text("탭 순서 변경") },
+                                onClick = {
+                                    menuOpen = false
+                                    orderDialog = true
+                                }
+                            )
+                            DropdownMenuItem(
+                                text = { Text("저장 상태 확인") },
+                                onClick = {
+                                    menuOpen = false
+                                    statusDialog = true
+                                }
+                            )
+                            Text(
+                                "테마", fontSize = 12.sp, color = colors.textSecondary,
+                                modifier = Modifier.padding(horizontal = 12.dp, vertical = 4.dp)
+                            )
+                            ThemeMode.values().forEachIndexed { i, m ->
+                                DropdownMenuItem(
+                                    text = { Text((if (i == themeIdx) "● " else "○ ") + m.label) },
+                                    onClick = {
+                                        menuOpen = false
+                                        onTheme(i)
+                                    }
+                                )
+                            }
                         }
                     }
                 }
@@ -399,10 +440,22 @@ fun AppScreen(resumeTick: Int, themeIdx: Int, onTheme: (Int) -> Unit) {
                 }
             }
 
-            LibraryTabs(selected = tab) { newTab ->
-                tab = newTab
-                selectedArtist = null
-                selectedPath = null
+            if (tab == SEARCH_TAB) {
+                SearchBar(
+                    query = query,
+                    onChange = { query = it },
+                    onClose = {
+                        focusManager.clearFocus()
+                        selectedPath = null
+                        tab = lastTab
+                    }
+                )
+            } else {
+                LibraryTabs(selected = tab, order = tabOrder) { newTab ->
+                    tab = newTab
+                    selectedArtist = null
+                    selectedPath = null
+                }
             }
 
             // ---- 본문: 화면이 바뀔 때 부드럽게 전환 ----
@@ -421,7 +474,7 @@ fun AppScreen(resumeTick: Int, themeIdx: Int, onTheme: (Int) -> Unit) {
                 val openedGroup = s.artist?.let { n -> groups.firstOrNull { it.name == n } }
 
                 when {
-                    // 1) 앨범 상세 (어느 탭에서 들어왔든 동일)
+                    // 1) 앨범 상세 (어느 탭/검색에서 들어왔든 동일)
                     detailAlbum != null -> AlbumDetail(
                         album = detailAlbum,
                         nowId = nowId,
@@ -431,7 +484,33 @@ fun AppScreen(resumeTick: Int, themeIdx: Int, onTheme: (Int) -> Unit) {
                         onPlay = { index -> playAlbum(detailAlbum, index) },
                         modifier = Modifier.fillMaxSize()
                     )
-                    // 2) 앨범 탭
+                    // 2) 검색 결과 (폴더 = 앨범 단위)
+                    s.tab == SEARCH_TAB -> {
+                        val results = remember(albums, query) { searchAlbums(albums, query) }
+                        if (query.isBlank()) {
+                            PlaceholderTab("폴더 이름, 아티스트, 장르로 검색해 보세요")
+                        } else if (results.isEmpty()) {
+                            PlaceholderTab("검색 결과가 없습니다")
+                        } else {
+                            Column(modifier = Modifier.fillMaxSize()) {
+                                Text(
+                                    "검색 결과 ${results.size}개", fontSize = 12.sp,
+                                    color = colors.textSecondary,
+                                    modifier = Modifier.padding(bottom = 8.dp)
+                                )
+                                AlbumGrid(
+                                    albums = results,
+                                    subtitle = { it.artist },
+                                    onClick = {
+                                        focusManager.clearFocus()
+                                        selectedPath = it.path
+                                    },
+                                    modifier = Modifier.weight(1f).fillMaxWidth()
+                                )
+                            }
+                        }
+                    }
+                    // 3) 앨범 탭
                     s.tab == 1 -> Column(modifier = Modifier.fillMaxSize()) {
                         SortRow(
                             countText = "앨범 ${albums.size}개",
@@ -449,7 +528,7 @@ fun AppScreen(resumeTick: Int, themeIdx: Int, onTheme: (Int) -> Unit) {
                             modifier = Modifier.weight(1f).fillMaxWidth()
                         )
                     }
-                    // 3) 아티스트 / 앨범 아티스트 탭 - 한 아티스트의 앨범 목록
+                    // 4) 아티스트 / 장르 탭 - 한 묶음의 앨범 목록
                     (s.tab == 2 || s.tab == 3) && openedGroup != null -> Column(modifier = Modifier.fillMaxSize()) {
                         Text(
                             openedGroup.name, fontSize = 20.sp, fontWeight = FontWeight.Bold,
@@ -466,12 +545,12 @@ fun AppScreen(resumeTick: Int, themeIdx: Int, onTheme: (Int) -> Unit) {
                             modifier = Modifier.weight(1f).fillMaxWidth()
                         )
                     }
-                    // 4) 아티스트 / 앨범 아티스트 탭 - 아티스트 목록
+                    // 5) 아티스트 / 장르 탭 - 목록
                     s.tab == 2 || s.tab == 3 -> Column(modifier = Modifier.fillMaxSize()) {
                         val isArtistTab = s.tab == 2
                         val idx = if (isArtistTab) artistSortIdx else albumArtistSortIdx
                         SortRow(
-                            countText = "${groups.size}명",
+                            countText = if (isArtistTab) "${groups.size}명" else "${groups.size}개",
                             currentLabel = ArtistSort.values()[idx].label,
                             options = ArtistSort.values().map { it.label },
                             onSelect = { i ->
@@ -490,7 +569,7 @@ fun AppScreen(resumeTick: Int, themeIdx: Int, onTheme: (Int) -> Unit) {
                             modifier = Modifier.weight(1f).fillMaxWidth()
                         )
                     }
-                    // 5) 좋아요 탭
+                    // 6) 좋아요 탭
                     s.tab == 0 -> LikedTab(
                         albums = albums,
                         likes = likes,
@@ -499,7 +578,7 @@ fun AppScreen(resumeTick: Int, themeIdx: Int, onTheme: (Int) -> Unit) {
                         onPlayTrack = { a, i -> playAlbum(a, i) },
                         modifier = Modifier.fillMaxSize()
                     )
-                    // 6) 플레이리스트 탭
+                    // 7) 플레이리스트 탭
                     else -> PlaylistTab(
                         albums = albums,
                         store = playlists,
@@ -564,6 +643,52 @@ fun AppScreen(resumeTick: Int, themeIdx: Int, onTheme: (Int) -> Unit) {
                 target = target,
                 store = playlists,
                 onDismiss = { addTarget = null }
+            )
+        }
+
+        // ---- 탭 순서 변경 창 ----
+        if (orderDialog) {
+            TabOrderDialog(
+                order = tabOrder,
+                onChange = { newOrder ->
+                    tabOrder = newOrder
+                    saveTabOrder(prefs, newOrder)
+                },
+                onDismiss = { orderDialog = false }
+            )
+        }
+
+        // ---- 저장 상태 확인 창 (좋아요/플레이리스트가 사라질 때 원인 확인용) ----
+        if (statusDialog) {
+            val info = try {
+                context.packageManager.getPackageInfo(context.packageName, 0)
+            } catch (e: Exception) {
+                null
+            }
+            val fmt = java.text.SimpleDateFormat("MM-dd HH:mm:ss", java.util.Locale.KOREA)
+            val firstInstall = if (info != null) fmt.format(java.util.Date(info.firstInstallTime)) else "알 수 없음"
+            val lastUpdate = if (info != null) fmt.format(java.util.Date(info.lastUpdateTime)) else "알 수 없음"
+            val likeDb = context.getDatabasePath("mplater.db")
+            val plDb = context.getDatabasePath("playlists.db")
+            val likeDbText = if (likeDb.exists()) "있음 (${likeDb.length()}바이트)" else "없음"
+            val plDbText = if (plDb.exists()) "있음 (${plDb.length()}바이트)" else "없음"
+            AlertDialog(
+                onDismissRequest = { statusDialog = false },
+                title = { Text("저장 상태") },
+                text = {
+                    Text(
+                        "앱 처음 설치: $firstInstall\n" +
+                            "마지막 업데이트: $lastUpdate\n\n" +
+                            "좋아요 저장 파일: $likeDbText\n" +
+                            "플레이리스트 저장 파일: $plDbText\n\n" +
+                            "좋아요 곡 ${likes.trackKeys.size}개 · 앨범 ${likes.albumKeys.size}개\n" +
+                            "플레이리스트 ${playlists.playlists.size}개",
+                        fontSize = 14.sp
+                    )
+                },
+                confirmButton = {
+                    TextButton(onClick = { statusDialog = false }) { Text("닫기") }
+                }
             )
         }
     }
