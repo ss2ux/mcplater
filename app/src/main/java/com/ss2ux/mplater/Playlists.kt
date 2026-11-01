@@ -119,16 +119,15 @@ class PlaylistStore(context: Context) {
     var items by mutableStateOf<List<PlaylistItemEntity>>(emptyList())
         private set
 
-    init {
-        scope.launch {
-            try {
-                val p = dao.allPlaylists()
-                val i = dao.allItems()
-                playlists = (p + playlists).distinctBy { it.id }
-                items = (i + items).distinctBy { Triple(it.playlistId, it.kind, it.itemKey) }
-            } catch (e: Exception) {
-                logStoreError(appCtx, "playlist1", e)
-            }
+    /** 화면이 만들어진 뒤(LaunchedEffect)에 호출. DB 읽기는 IO, 상태 변경은 메인에서 한다 */
+    suspend fun load() {
+        try {
+            val p = kotlinx.coroutines.withContext(Dispatchers.IO) { dao.allPlaylists() }
+            val i = kotlinx.coroutines.withContext(Dispatchers.IO) { dao.allItems() }
+            playlists = (p + playlists).distinctBy { it.id }
+            items = (i + items).distinctBy { Triple(it.playlistId, it.kind, it.itemKey) }
+        } catch (e: Exception) {
+            logStoreError(appCtx, "playlist-load", e)
         }
     }
 
