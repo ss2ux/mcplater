@@ -377,7 +377,7 @@ fun AppScreen(resumeTick: Int, themeIdx: Int, onTheme: (Int) -> Unit) {
             val before = albums.sumOf { it.tracks.size }
             val known = HashSet<String>()
             for (a in albums) for (t in a.tracks) known.add(a.path + t.displayName)
-            val r = withContext(Dispatchers.IO) { scanNewAudio(context, tu, known) }
+            val r = withContext(Dispatchers.IO) { scanNewAudio(context, f, tu, known) }
             val fresh = withContext(Dispatchers.IO) { queryAlbums(context, f) }
             albums = fresh
             scanning = false
