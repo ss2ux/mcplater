@@ -4,6 +4,7 @@ import android.content.res.Configuration
 import android.graphics.Bitmap
 import android.os.SystemClock
 import android.util.Size
+import android.widget.Toast
 import androidx.activity.compose.BackHandler
 import androidx.compose.animation.AnimatedContent
 import androidx.compose.animation.Crossfade
@@ -31,11 +32,30 @@ import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.itemsIndexed
 import androidx.compose.foundation.lazy.rememberLazyListState
+import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.filled.Add
+import androidx.compose.material.icons.filled.FavoriteBorder
+import androidx.compose.material.icons.filled.KeyboardArrowDown
+import androidx.compose.material.icons.filled.Pause
+import androidx.compose.material.icons.filled.PlayArrow
+import androidx.compose.material.icons.filled.QueueMusic
+import androidx.compose.material.icons.filled.Repeat
+import androidx.compose.material.icons.filled.RepeatOne
+import androidx.compose.material.icons.filled.Shuffle
+import androidx.compose.material.icons.filled.SkipNext
+import androidx.compose.material.icons.filled.SkipPrevious
+import androidx.compose.material3.ExperimentalMaterial3Api
+import androidx.compose.material3.Icon
+import androidx.compose.material3.IconButton
+import androidx.compose.material3.ModalBottomSheet
 import androidx.compose.material3.Slider
+import androidx.compose.material3.SliderDefaults
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
@@ -50,20 +70,31 @@ import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
+import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.asImageBitmap
+import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.platform.LocalConfiguration
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.text.style.TextOverflow
+import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
+import androidx.core.graphics.ColorUtils
+import androidx.media3.common.Player
 import androidx.media3.session.MediaController
+import androidx.palette.graphics.Palette
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.withContext
+
+// 재생 화면은 테마와 상관없이 어두운 그라데이션 위에 흰 글씨
+private val PWhite = Color.White
+private val PDim = Color(0x99FFFFFF)          // 비활성 아이콘/보조 글씨
+private val LyricOtherColor = Color(0xFF9A9A9A)
 
 @OptIn(ExperimentalAnimationApi::class)
 @Composable
@@ -78,18 +109,23 @@ fun PlayerScreen(
     subtitleStatus: String,
     onClose: () -> Unit
 ) {
-    val colors = LocalAppColors.current
+    val context = LocalContext.current
     val landscape = LocalConfiguration.current.orientation == Configuration.ORIENTATION_LANDSCAPE
     var fullLyrics by rememberSaveable { mutableStateOf(false) }
+    var showTrackList by rememberSaveable { mutableStateOf(false) }
     var positionMs by remember { mutableStateOf(0L) }
     var durationMs by remember { mutableStateOf(track?.durationMs ?: 0L) }
+    var shuffleOn by remember { mutableStateOf(false) }
+    var repeatMode by remember { mutableStateOf(Player.REPEAT_MODE_OFF) }
 
-    // 재생 위치를 200ms마다 읽기 (이 화면이 열려 있을 때만)
+    // 재생 위치 / 셔플 / 반복 상태를 200ms마다 읽기 (이 화면이 열려 있을 때만)
     LaunchedEffect(controller, track?.id) {
         val c = controller ?: return@LaunchedEffect
         while (true) {
             positionMs = c.currentPosition
             durationMs = if (c.duration > 0) c.duration else (track?.durationMs ?: 0L)
+            shuffleOn = c.shuffleModeEnabled
+            repeatMode = c.repeatMode
             delay(200)
         }
     }
@@ -100,128 +136,455 @@ fun PlayerScreen(
     val active = idx >= 0
     val onSeek: (Long) -> Unit = { ms -> controller?.seekTo(ms) }
 
+    // ---- 앨범아트 + 대표색 그라데이션 ----
+    val cover = rememberCover(album, track)
+    val themeBase by produceState<Color?>(null, cover) {
+        value = cover?.let { extractThemeColor(it) }
+    }
+    val topColor by animateColorAsState(
+        targetValue = themeBase ?: Color(0xFF1F1F1F),
+        animationSpec = tween(700),
+        label = "playerBg"
+    )
+
+    // ---- 버튼 동작 ----
+    val onToggleShuffle: () -> Unit = {
+        val c = controller
+        if (c != null) c.shuffleModeEnabled = !c.shuffleModeEnabled
+    }
+    val onCycleRepeat: () -> Unit = {
+        val c = controller
+        if (c != null) {
+            c.repeatMode = when (c.repeatMode) {
+                Player.REPEAT_MODE_OFF -> Player.REPEAT_MODE_ALL
+                Player.REPEAT_MODE_ALL -> Player.REPEAT_MODE_ONE
+                else -> Player.REPEAT_MODE_OFF
+            }
+        }
+    }
+    val onPlayPause: () -> Unit = {
+        val c = controller
+        if (c != null) {
+            if (c.isPlaying) c.pause() else c.play()
+        }
+    }
+    val onPrev: () -> Unit = { controller?.seekToPreviousMediaItem() }
+    val onNext: () -> Unit = { controller?.seekToNextMediaItem() }
+    val onLike: () -> Unit = {
+        Toast.makeText(context, "좋아요는 다음 단계에서 연결됩니다", Toast.LENGTH_SHORT).show()
+    }
+    val onAddPlaylist: () -> Unit = {
+        Toast.makeText(context, "플레이리스트 추가는 다음 단계에서 연결됩니다", Toast.LENGTH_SHORT).show()
+    }
+    val onOpenTrackList: () -> Unit = { showTrackList = true }
+
     BackHandler {
         if (fullLyrics && !landscape) fullLyrics = false else onClose()
     }
 
-    Surface(modifier = Modifier.fillMaxSize(), color = colors.background) {
-        if (landscape) {
-            // ---- 가로: 왼쪽 큰 앨범아트 / 오른쪽 자막 + 컨트롤 (컨트롤은 압축형) ----
-            Row(modifier = Modifier.fillMaxSize().padding(horizontal = 16.dp, vertical = 8.dp)) {
-                BigArt(album, track, Modifier.fillMaxHeight().aspectRatio(1f))
-                Column(
-                    modifier = Modifier.weight(1f).fillMaxHeight().padding(start = 16.dp)
-                ) {
-                    Row(verticalAlignment = Alignment.CenterVertically) {
-                        Text(
-                            "⌄", fontSize = 24.sp, color = colors.textPrimary,
-                            modifier = Modifier
-                                .clip(RoundedCornerShape(8.dp))
-                                .clickable { onClose() }
-                                .padding(horizontal = 12.dp, vertical = 2.dp)
+    Surface(modifier = Modifier.fillMaxSize(), color = Color.Black) {
+        Box(
+            modifier = Modifier
+                .fillMaxSize()
+                .background(Brush.verticalGradient(listOf(topColor, Color.Black)))
+        ) {
+            if (landscape) {
+                // ---- 가로: 왼쪽 큰 앨범아트 / 오른쪽 자막 + 컨트롤 ----
+                Row(modifier = Modifier.fillMaxSize().padding(horizontal = 16.dp, vertical = 8.dp)) {
+                    BigArt(cover, track?.title, Modifier.fillMaxHeight().aspectRatio(1f))
+                    Column(
+                        modifier = Modifier.weight(1f).fillMaxHeight().padding(start = 16.dp)
+                    ) {
+                        Row(verticalAlignment = Alignment.CenterVertically) {
+                            PlayerIcon(Icons.Filled.KeyboardArrowDown, "닫기", size = 28.dp, onClick = onClose)
+                            Column(modifier = Modifier.weight(1f)) {
+                                Text(
+                                    title, fontSize = 15.sp, fontWeight = FontWeight.Bold,
+                                    color = PWhite, maxLines = 1, overflow = TextOverflow.Ellipsis
+                                )
+                                Text(
+                                    artist, fontSize = 11.sp, color = PDim,
+                                    maxLines = 1, overflow = TextOverflow.Ellipsis
+                                )
+                            }
+                        }
+                        if (cues.isNotEmpty()) {
+                            LyricsList(cues, idx, active, onSeek, Modifier.weight(1f).fillMaxWidth())
+                        } else {
+                            Box(
+                                modifier = Modifier.weight(1f).fillMaxWidth(),
+                                contentAlignment = Alignment.Center
+                            ) {
+                                Text(subtitleStatus, fontSize = 13.sp, color = PDim)
+                            }
+                        }
+                        LandscapeControls(
+                            controller, isPlaying, positionMs, durationMs,
+                            shuffleOn, repeatMode,
+                            onOpenTrackList, onLike, onAddPlaylist,
+                            onToggleShuffle, onPrev, onPlayPause, onNext, onCycleRepeat
                         )
-                        Column(modifier = Modifier.weight(1f)) {
-                            Text(
-                                title, fontSize = 15.sp, fontWeight = FontWeight.Bold,
-                                maxLines = 1, overflow = TextOverflow.Ellipsis
-                            )
-                            Text(
-                                artist, fontSize = 11.sp, color = colors.textSecondary,
-                                maxLines = 1, overflow = TextOverflow.Ellipsis
-                            )
+                    }
+                }
+            } else {
+                // ---- 세로 ----
+                Column(
+                    modifier = Modifier.fillMaxSize().padding(horizontal = 24.dp),
+                    horizontalAlignment = Alignment.CenterHorizontally
+                ) {
+                    Row(
+                        modifier = Modifier.fillMaxWidth(),
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.SpaceBetween
+                    ) {
+                        PlayerIcon(Icons.Filled.KeyboardArrowDown, "닫기", size = 32.dp, onClick = onClose)
+                        if (cues.isNotEmpty()) {
+                            TextButton(onClick = { fullLyrics = !fullLyrics }) {
+                                Text(if (fullLyrics) "앨범아트 보기" else "전체 자막", color = PWhite)
+                            }
                         }
                     }
-                    if (cues.isNotEmpty()) {
-                        LyricsList(cues, idx, active, onSeek, Modifier.weight(1f).fillMaxWidth())
-                    } else {
-                        Box(
-                            modifier = Modifier.weight(1f).fillMaxWidth(),
-                            contentAlignment = Alignment.Center
-                        ) {
-                            Text(subtitleStatus, fontSize = 13.sp, color = colors.textSecondary)
+
+                    AnimatedContent(
+                        targetState = fullLyrics && cues.isNotEmpty(),
+                        modifier = Modifier.weight(1f).fillMaxWidth(),
+                        transitionSpec = { fadeIn(tween(300)) togetherWith fadeOut(tween(200)) },
+                        label = "lyricsMode"
+                    ) { full ->
+                        if (full) {
+                            Column(
+                                modifier = Modifier.fillMaxSize(),
+                                horizontalAlignment = Alignment.CenterHorizontally
+                            ) {
+                                Text(
+                                    title, fontSize = 16.sp, fontWeight = FontWeight.Bold,
+                                    color = PWhite, maxLines = 1, overflow = TextOverflow.Ellipsis
+                                )
+                                Text(
+                                    artist, fontSize = 12.sp, color = PDim,
+                                    maxLines = 1, overflow = TextOverflow.Ellipsis
+                                )
+                                LyricsList(cues, idx, active, onSeek, Modifier.weight(1f).fillMaxWidth())
+                            }
+                        } else {
+                            Column(
+                                modifier = Modifier.fillMaxSize(),
+                                horizontalAlignment = Alignment.CenterHorizontally
+                            ) {
+                                BigArt(
+                                    cover, track?.title,
+                                    Modifier
+                                        .fillMaxWidth(0.88f)
+                                        .aspectRatio(1f)
+                                        .clickable(enabled = cues.isNotEmpty()) { fullLyrics = true }
+                                )
+                                Text(
+                                    title, fontSize = 20.sp, fontWeight = FontWeight.Bold,
+                                    color = PWhite, maxLines = 1, overflow = TextOverflow.Ellipsis,
+                                    textAlign = TextAlign.Center,
+                                    modifier = Modifier.fillMaxWidth().padding(top = 16.dp)
+                                )
+                                Text(
+                                    artist, fontSize = 14.sp, color = PDim,
+                                    maxLines = 1, overflow = TextOverflow.Ellipsis,
+                                    textAlign = TextAlign.Center,
+                                    modifier = Modifier.fillMaxWidth()
+                                )
+                                MiniLyrics(
+                                    cues, idx, active, subtitleStatus,
+                                    Modifier.weight(1f).fillMaxWidth()
+                                ) { fullLyrics = true }
+                            }
                         }
                     }
-                    PlayerControls(controller, isPlaying, positionMs, durationMs, compact = true)
+
+                    PortraitControls(
+                        controller, isPlaying, positionMs, durationMs,
+                        shuffleOn, repeatMode,
+                        onOpenTrackList, onLike, onAddPlaylist,
+                        onToggleShuffle, onPrev, onPlayPause, onNext, onCycleRepeat
+                    )
                 }
             }
-        } else {
-            // ---- 세로 ----
-            Column(
-                modifier = Modifier.fillMaxSize().padding(horizontal = 24.dp),
-                horizontalAlignment = Alignment.CenterHorizontally
-            ) {
-                Row(
-                    modifier = Modifier.fillMaxWidth(),
-                    verticalAlignment = Alignment.CenterVertically,
-                    horizontalArrangement = Arrangement.SpaceBetween
-                ) {
-                    TextButton(onClick = onClose) {
-                        Text("⌄", fontSize = 28.sp, color = colors.textPrimary)
-                    }
-                    if (cues.isNotEmpty()) {
-                        TextButton(onClick = { fullLyrics = !fullLyrics }) {
-                            Text(if (fullLyrics) "앨범아트 보기" else "전체 자막")
-                        }
-                    }
-                }
+        }
+    }
 
-                AnimatedContent(
-                    targetState = fullLyrics && cues.isNotEmpty(),
-                    modifier = Modifier.weight(1f).fillMaxWidth(),
-                    transitionSpec = { fadeIn(tween(300)) togetherWith fadeOut(tween(200)) },
-                    label = "lyricsMode"
-                ) { full ->
-                    if (full) {
-                        Column(
-                            modifier = Modifier.fillMaxSize(),
-                            horizontalAlignment = Alignment.CenterHorizontally
-                        ) {
-                            Text(
-                                title, fontSize = 16.sp, fontWeight = FontWeight.Bold,
-                                maxLines = 1, overflow = TextOverflow.Ellipsis
-                            )
-                            Text(
-                                artist, fontSize = 12.sp, color = colors.textSecondary,
-                                maxLines = 1, overflow = TextOverflow.Ellipsis
-                            )
-                            LyricsList(cues, idx, active, onSeek, Modifier.weight(1f).fillMaxWidth())
-                        }
-                    } else {
-                        Column(
-                            modifier = Modifier.fillMaxSize(),
-                            horizontalAlignment = Alignment.CenterHorizontally
-                        ) {
-                            BigArt(
-                                album, track,
-                                Modifier
-                                    .fillMaxWidth(0.88f)
-                                    .aspectRatio(1f)
-                                    .clickable(enabled = cues.isNotEmpty()) { fullLyrics = true }
-                            )
-                            Text(
-                                title, fontSize = 20.sp, fontWeight = FontWeight.Bold,
-                                maxLines = 1, overflow = TextOverflow.Ellipsis,
-                                textAlign = TextAlign.Center,
-                                modifier = Modifier.fillMaxWidth().padding(top = 16.dp)
-                            )
-                            Text(
-                                artist, fontSize = 14.sp, color = colors.textSecondary,
-                                maxLines = 1, overflow = TextOverflow.Ellipsis,
-                                textAlign = TextAlign.Center,
-                                modifier = Modifier.fillMaxWidth()
-                            )
-                            MiniLyrics(
-                                cues, idx, active, subtitleStatus,
-                                Modifier.weight(1f).fillMaxWidth()
-                            ) { fullLyrics = true }
+    if (showTrackList && album != null) {
+        TrackListSheet(
+            album = album,
+            nowId = track?.id?.toString(),
+            onPick = { t ->
+                val c = controller
+                if (c != null) {
+                    for (i in 0 until c.mediaItemCount) {
+                        if (c.getMediaItemAt(i).mediaId == t.id.toString()) {
+                            c.seekTo(i, 0L)
+                            c.play()
+                            break
                         }
                     }
                 }
-                PlayerControls(controller, isPlaying, positionMs, durationMs, compact = false)
+                showTrackList = false
+            },
+            onDismiss = { showTrackList = false }
+        )
+    }
+}
+
+// ------------------------------------------------------------------
+// 컨트롤
+// ------------------------------------------------------------------
+
+/** 아이콘 하나 (흰색 선형 아이콘, 눌림 영역 44dp) */
+@Composable
+private fun PlayerIcon(
+    icon: ImageVector,
+    desc: String,
+    tint: Color = PWhite,
+    size: Dp = 24.dp,
+    onClick: () -> Unit
+) {
+    IconButton(onClick = onClick, modifier = Modifier.size(44.dp)) {
+        Icon(icon, contentDescription = desc, tint = tint, modifier = Modifier.size(size))
+    }
+}
+
+/** 재생/일시정지: 같은 원형 버튼 안에서 아이콘만 바뀜 */
+@Composable
+private fun PlayPauseButton(isPlaying: Boolean, diameter: Dp, onClick: () -> Unit) {
+    Box(
+        modifier = Modifier
+            .size(diameter)
+            .clip(CircleShape)
+            .background(PWhite)
+            .clickable { onClick() },
+        contentAlignment = Alignment.Center
+    ) {
+        Icon(
+            imageVector = if (isPlaying) Icons.Filled.Pause else Icons.Filled.PlayArrow,
+            contentDescription = if (isPlaying) "일시정지" else "재생",
+            tint = Color.Black,
+            modifier = Modifier.size(diameter * 0.55f)
+        )
+    }
+}
+
+@Composable
+private fun PlayerSlider(
+    value: Float,
+    max: Float,
+    onChange: (Float) -> Unit,
+    onFinish: () -> Unit,
+    modifier: Modifier = Modifier
+) {
+    Slider(
+        value = value.coerceIn(0f, max),
+        onValueChange = onChange,
+        onValueChangeFinished = onFinish,
+        valueRange = 0f..max,
+        colors = SliderDefaults.colors(
+            thumbColor = PWhite,
+            activeTrackColor = PWhite,
+            inactiveTrackColor = Color(0x44FFFFFF)
+        ),
+        modifier = modifier
+    )
+}
+
+private fun repeatIcon(mode: Int): ImageVector =
+    if (mode == Player.REPEAT_MODE_ONE) Icons.Filled.RepeatOne else Icons.Filled.Repeat
+
+/** 세로 화면: 아이콘 줄 -> 재생 바 -> 컨트롤 줄 */
+@Composable
+private fun PortraitControls(
+    controller: MediaController?,
+    isPlaying: Boolean,
+    positionMs: Long,
+    durationMs: Long,
+    shuffleOn: Boolean,
+    repeatMode: Int,
+    onTrackList: () -> Unit,
+    onLike: () -> Unit,
+    onAdd: () -> Unit,
+    onShuffle: () -> Unit,
+    onPrev: () -> Unit,
+    onPlayPause: () -> Unit,
+    onNext: () -> Unit,
+    onRepeat: () -> Unit
+) {
+    var dragging by remember { mutableStateOf<Float?>(null) }
+    val max = durationMs.coerceAtLeast(1L).toFloat()
+    Column(modifier = Modifier.fillMaxWidth().padding(bottom = 16.dp)) {
+        // 재생 바 바로 위: 트랙리스트 / 좋아요 / 플레이리스트에 추가
+        Row(
+            modifier = Modifier.fillMaxWidth().padding(horizontal = 8.dp),
+            horizontalArrangement = Arrangement.SpaceBetween,
+            verticalAlignment = Alignment.CenterVertically
+        ) {
+            PlayerIcon(Icons.Filled.QueueMusic, "트랙리스트", onClick = onTrackList)
+            PlayerIcon(Icons.Filled.FavoriteBorder, "좋아요", onClick = onLike)
+            PlayerIcon(Icons.Filled.Add, "플레이리스트에 추가", onClick = onAdd)
+        }
+        PlayerSlider(
+            value = dragging ?: positionMs.toFloat(),
+            max = max,
+            onChange = { dragging = it },
+            onFinish = {
+                val d = dragging
+                if (d != null) controller?.seekTo(d.toLong())
+                dragging = null
+            }
+        )
+        Row(
+            modifier = Modifier.fillMaxWidth().padding(horizontal = 16.dp),
+            horizontalArrangement = Arrangement.SpaceBetween
+        ) {
+            Text(formatTime(dragging?.toLong() ?: positionMs), fontSize = 12.sp, color = PDim)
+            Text(formatTime(durationMs), fontSize = 12.sp, color = PDim)
+        }
+        Row(
+            modifier = Modifier.fillMaxWidth().padding(top = 8.dp, start = 4.dp, end = 4.dp),
+            horizontalArrangement = Arrangement.SpaceBetween,
+            verticalAlignment = Alignment.CenterVertically
+        ) {
+            PlayerIcon(
+                Icons.Filled.Shuffle, "셔플",
+                tint = if (shuffleOn) PWhite else PDim, onClick = onShuffle
+            )
+            PlayerIcon(Icons.Filled.SkipPrevious, "이전", size = 36.dp, onClick = onPrev)
+            PlayPauseButton(isPlaying, 68.dp, onPlayPause)
+            PlayerIcon(Icons.Filled.SkipNext, "다음", size = 36.dp, onClick = onNext)
+            PlayerIcon(
+                repeatIcon(repeatMode), "반복",
+                tint = if (repeatMode != Player.REPEAT_MODE_OFF) PWhite else PDim,
+                onClick = onRepeat
+            )
+        }
+    }
+}
+
+/** 가로 화면: 높이를 최소로 (재생 바 한 줄 + 아이콘 한 줄) */
+@Composable
+private fun LandscapeControls(
+    controller: MediaController?,
+    isPlaying: Boolean,
+    positionMs: Long,
+    durationMs: Long,
+    shuffleOn: Boolean,
+    repeatMode: Int,
+    onTrackList: () -> Unit,
+    onLike: () -> Unit,
+    onAdd: () -> Unit,
+    onShuffle: () -> Unit,
+    onPrev: () -> Unit,
+    onPlayPause: () -> Unit,
+    onNext: () -> Unit,
+    onRepeat: () -> Unit
+) {
+    var dragging by remember { mutableStateOf<Float?>(null) }
+    val max = durationMs.coerceAtLeast(1L).toFloat()
+    Column(modifier = Modifier.fillMaxWidth()) {
+        Row(
+            modifier = Modifier.fillMaxWidth(),
+            verticalAlignment = Alignment.CenterVertically
+        ) {
+            Text(formatTime(dragging?.toLong() ?: positionMs), fontSize = 11.sp, color = PDim)
+            PlayerSlider(
+                value = dragging ?: positionMs.toFloat(),
+                max = max,
+                onChange = { dragging = it },
+                onFinish = {
+                    val d = dragging
+                    if (d != null) controller?.seekTo(d.toLong())
+                    dragging = null
+                },
+                modifier = Modifier.weight(1f).height(32.dp).padding(horizontal = 8.dp)
+            )
+            Text(formatTime(durationMs), fontSize = 11.sp, color = PDim)
+        }
+        Row(
+            modifier = Modifier.fillMaxWidth(),
+            horizontalArrangement = Arrangement.SpaceEvenly,
+            verticalAlignment = Alignment.CenterVertically
+        ) {
+            PlayerIcon(Icons.Filled.QueueMusic, "트랙리스트", size = 22.dp, onClick = onTrackList)
+            PlayerIcon(Icons.Filled.FavoriteBorder, "좋아요", size = 22.dp, onClick = onLike)
+            PlayerIcon(Icons.Filled.Add, "플레이리스트에 추가", size = 22.dp, onClick = onAdd)
+            PlayerIcon(
+                Icons.Filled.Shuffle, "셔플", size = 22.dp,
+                tint = if (shuffleOn) PWhite else PDim, onClick = onShuffle
+            )
+            PlayerIcon(Icons.Filled.SkipPrevious, "이전", size = 28.dp, onClick = onPrev)
+            PlayPauseButton(isPlaying, 46.dp, onPlayPause)
+            PlayerIcon(Icons.Filled.SkipNext, "다음", size = 28.dp, onClick = onNext)
+            PlayerIcon(
+                repeatIcon(repeatMode), "반복", size = 22.dp,
+                tint = if (repeatMode != Player.REPEAT_MODE_OFF) PWhite else PDim,
+                onClick = onRepeat
+            )
+        }
+    }
+}
+
+// ------------------------------------------------------------------
+// 트랙리스트 시트
+// ------------------------------------------------------------------
+
+@OptIn(ExperimentalMaterial3Api::class)
+@Composable
+private fun TrackListSheet(
+    album: Album,
+    nowId: String?,
+    onPick: (Track) -> Unit,
+    onDismiss: () -> Unit
+) {
+    ModalBottomSheet(
+        onDismissRequest = onDismiss,
+        containerColor = Color(0xFF1E1E1E)
+    ) {
+        Text(
+            album.name, fontSize = 18.sp, fontWeight = FontWeight.Bold, color = PWhite,
+            maxLines = 1, overflow = TextOverflow.Ellipsis,
+            modifier = Modifier.padding(horizontal = 24.dp, vertical = 4.dp)
+        )
+        Text(
+            "${album.artist} · ${album.tracks.size}곡", fontSize = 12.sp, color = PDim,
+            modifier = Modifier.padding(horizontal = 24.dp)
+        )
+        LazyColumn(
+            modifier = Modifier.fillMaxWidth().padding(top = 8.dp),
+            contentPadding = PaddingValues(bottom = 24.dp)
+        ) {
+            items(album.tracks.size) { index ->
+                val t = album.tracks[index]
+                val isCurrent = nowId == t.id.toString()
+                Row(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .clickable { onPick(t) }
+                        .padding(horizontal = 24.dp, vertical = 12.dp),
+                    verticalAlignment = Alignment.CenterVertically
+                ) {
+                    Text(
+                        "${t.trackNo % 1000}", color = PDim, fontSize = 13.sp,
+                        modifier = Modifier.size(width = 32.dp, height = 20.dp)
+                    )
+                    Text(
+                        t.title, modifier = Modifier.weight(1f),
+                        maxLines = 1, overflow = TextOverflow.Ellipsis,
+                        fontWeight = if (isCurrent) FontWeight.Bold else FontWeight.Normal,
+                        color = if (isCurrent) PWhite else LyricOtherColor
+                    )
+                    Text(formatTime(t.durationMs), color = PDim, fontSize = 12.sp)
+                }
             }
         }
     }
 }
+
+// ------------------------------------------------------------------
+// 자막
+// ------------------------------------------------------------------
 
 /** 세로 화면의 앨범아트 아래 자막: 현재 줄 + 앞뒤 2줄. 누르면 전체 자막. 줄이 바뀔 때 부드럽게 위로 밀림 */
 @OptIn(ExperimentalAnimationApi::class)
@@ -234,13 +597,12 @@ fun MiniLyrics(
     modifier: Modifier,
     onClick: () -> Unit
 ) {
-    val colors = LocalAppColors.current
     Box(
         modifier = modifier.clickable(enabled = cues.isNotEmpty(), onClick = onClick),
         contentAlignment = Alignment.Center
     ) {
         if (cues.isEmpty()) {
-            Text(status, fontSize = 13.sp, color = colors.textSecondary)
+            Text(status, fontSize = 13.sp, color = PDim)
         } else {
             // 첫 자막 전에는 맨 처음 자막부터 보여줌 (강조는 하지 않음)
             val center = idx.coerceAtLeast(0)
@@ -263,7 +625,7 @@ fun MiniLyrics(
                             cue?.text ?: " ",
                             fontSize = if (i == c) 17.sp else 13.sp,
                             fontWeight = if (isCur) FontWeight.Bold else FontWeight.Normal,
-                            color = if (isCur) colors.lyricCurrent else colors.lyricOther,
+                            color = if (isCur) PWhite else LyricOtherColor,
                             maxLines = 1,
                             overflow = TextOverflow.Ellipsis,
                             textAlign = TextAlign.Center,
@@ -285,7 +647,6 @@ fun LyricsList(
     onSeek: (Long) -> Unit,
     modifier: Modifier = Modifier
 ) {
-    val colors = LocalAppColors.current
     val listState = rememberLazyListState(
         initialFirstVisibleItemIndex = (idx - 2).coerceAtLeast(0)
     )
@@ -312,7 +673,7 @@ fun LyricsList(
     ) {
         itemsIndexed(cues) { i, cue ->
             val cur = i == idx && active
-                        val lineColor = if (cur) colors.lyricCurrent else colors.lyricOther
+            val lineColor = if (cur) PWhite else LyricOtherColor
             val lineSize by animateFloatAsState(
                 targetValue = if (cur) 18f else 16f,
                 animationSpec = tween(300),
@@ -335,111 +696,14 @@ fun LyricsList(
     }
 }
 
-/** 재생 바 + 이전/재생/다음. compact = true(가로 화면)이면 높이를 최소로 줄인 배치 */
-@Composable
-fun PlayerControls(
-    controller: MediaController?,
-    isPlaying: Boolean,
-    positionMs: Long,
-    durationMs: Long,
-    compact: Boolean
-) {
-    val colors = LocalAppColors.current
-    var dragging by remember { mutableStateOf<Float?>(null) }
-    val max = durationMs.coerceAtLeast(1L).toFloat()
-    val curText = formatTime(dragging?.toLong() ?: positionMs)
-    val totalText = formatTime(durationMs)
+// ------------------------------------------------------------------
+// 앨범아트 / 대표색
+// ------------------------------------------------------------------
 
-    if (compact) {
-        Column(modifier = Modifier.fillMaxWidth()) {
-            Row(
-                modifier = Modifier.fillMaxWidth(),
-                verticalAlignment = Alignment.CenterVertically
-            ) {
-                Text(curText, fontSize = 11.sp, color = colors.textSecondary)
-                Slider(
-                    value = (dragging ?: positionMs.toFloat()).coerceIn(0f, max),
-                    onValueChange = { dragging = it },
-                    onValueChangeFinished = {
-                        val d = dragging
-                        if (d != null) controller?.seekTo(d.toLong())
-                        dragging = null
-                    },
-                    valueRange = 0f..max,
-                    modifier = Modifier.weight(1f).height(32.dp).padding(horizontal = 8.dp)
-                )
-                Text(totalText, fontSize = 11.sp, color = colors.textSecondary)
-            }
-            Row(
-                modifier = Modifier.fillMaxWidth(),
-                horizontalArrangement = Arrangement.Center,
-                verticalAlignment = Alignment.CenterVertically
-            ) {
-                val pad = PaddingValues(horizontal = 20.dp, vertical = 0.dp)
-                TextButton(
-                    onClick = { controller?.seekToPreviousMediaItem() },
-                    contentPadding = pad,
-                    modifier = Modifier.height(40.dp)
-                ) { Text("⏮", fontSize = 22.sp) }
-                TextButton(
-                    onClick = {
-                        val c = controller ?: return@TextButton
-                        if (c.isPlaying) c.pause() else c.play()
-                    },
-                    contentPadding = pad,
-                    modifier = Modifier.height(40.dp)
-                ) { Text(if (isPlaying) "⏸" else "▶", fontSize = 26.sp) }
-                TextButton(
-                    onClick = { controller?.seekToNextMediaItem() },
-                    contentPadding = pad,
-                    modifier = Modifier.height(40.dp)
-                ) { Text("⏭", fontSize = 22.sp) }
-            }
-        }
-    } else {
-        Column(modifier = Modifier.fillMaxWidth()) {
-            Slider(
-                value = (dragging ?: positionMs.toFloat()).coerceIn(0f, max),
-                onValueChange = { dragging = it },
-                onValueChangeFinished = {
-                    val d = dragging
-                    if (d != null) controller?.seekTo(d.toLong())
-                    dragging = null
-                },
-                valueRange = 0f..max
-            )
-            Row(
-                modifier = Modifier.fillMaxWidth().padding(horizontal = 16.dp),
-                horizontalArrangement = Arrangement.SpaceBetween
-            ) {
-                Text(curText, fontSize = 12.sp, color = colors.textSecondary)
-                Text(totalText, fontSize = 12.sp, color = colors.textSecondary)
-            }
-            Row(
-                modifier = Modifier.fillMaxWidth(),
-                horizontalArrangement = Arrangement.Center,
-                verticalAlignment = Alignment.CenterVertically
-            ) {
-                TextButton(onClick = { controller?.seekToPreviousMediaItem() }) {
-                    Text("⏮", fontSize = 28.sp)
-                }
-                TextButton(onClick = {
-                    val c = controller ?: return@TextButton
-                    if (c.isPlaying) c.pause() else c.play()
-                }) { Text(if (isPlaying) "⏸" else "▶", fontSize = 36.sp) }
-                TextButton(onClick = { controller?.seekToNextMediaItem() }) {
-                    Text("⏭", fontSize = 28.sp)
-                }
-            }
-        }
-    }
-}
-
-/** 재생 화면용 큰 앨범아트 (현재 곡의 내장 아트를 큰 해상도로 로드) */
+/** 현재 곡의 내장 아트를 큰 해상도로 로드 (없으면 앨범 대표 아트) */
 @Composable
-fun BigArt(album: Album?, track: Track?, modifier: Modifier = Modifier) {
+private fun rememberCover(album: Album?, track: Track?): Bitmap? {
     val context = LocalContext.current
-    val colors = LocalAppColors.current
     val bmp by produceState<Bitmap?>(null, track?.id) {
         value = withContext(Dispatchers.IO) {
             var b: Bitmap? = null
@@ -454,8 +718,34 @@ fun BigArt(album: Album?, track: Track?, modifier: Modifier = Modifier) {
             b
         }
     }
+    return bmp
+}
+
+/** 앨범아트에서 대표색을 뽑아 "검정과 어울리게" 어둡게 가공 */
+private suspend fun extractThemeColor(bmp: Bitmap): Color? = withContext(Dispatchers.Default) {
+    try {
+        val small = Bitmap.createScaledBitmap(bmp, 96, 96, true)
+        val p = Palette.from(small).maximumColorCount(16).generate()
+        val sw = p.darkMutedSwatch ?: p.mutedSwatch ?: p.dominantSwatch ?: p.vibrantSwatch
+        if (sw == null) {
+            null
+        } else {
+            val hsl = FloatArray(3)
+            ColorUtils.colorToHSL(sw.rgb, hsl)
+            hsl[1] = hsl[1].coerceAtMost(0.65f)
+            hsl[2] = hsl[2].coerceIn(0.14f, 0.30f)
+            Color(ColorUtils.HSLToColor(hsl))
+        }
+    } catch (e: Throwable) {
+        null
+    }
+}
+
+/** 재생 화면용 큰 앨범아트 */
+@Composable
+fun BigArt(bmp: Bitmap?, description: String?, modifier: Modifier = Modifier) {
     Box(
-        modifier = modifier.clip(RoundedCornerShape(28.dp)).background(colors.placeholder),
+        modifier = modifier.clip(RoundedCornerShape(28.dp)).background(Color(0x33FFFFFF)),
         contentAlignment = Alignment.Center
     ) {
         Crossfade(
@@ -468,12 +758,12 @@ fun BigArt(album: Album?, track: Track?, modifier: Modifier = Modifier) {
                 if (b != null) {
                     Image(
                         bitmap = b.asImageBitmap(),
-                        contentDescription = track?.title,
+                        contentDescription = description,
                         contentScale = ContentScale.Crop,
                         modifier = Modifier.fillMaxSize()
                     )
                 } else {
-                    Text("♪", fontSize = 64.sp, color = colors.textSecondary)
+                    Text("♪", fontSize = 64.sp, color = PDim)
                 }
             }
         }
