@@ -26,6 +26,8 @@ import androidx.compose.foundation.lazy.grid.items
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.filled.Favorite
+import androidx.compose.material.icons.filled.FavoriteBorder
 import androidx.compose.material.icons.filled.Pause
 import androidx.compose.material.icons.filled.PlayArrow
 import androidx.compose.material.icons.filled.SkipNext
@@ -50,6 +52,7 @@ import androidx.compose.ui.graphics.asImageBitmap
 import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
@@ -211,11 +214,13 @@ fun ArtistGrid(
     }
 }
 
-/** 앨범 상세: 헤더 + 곡 목록 */
+/** 앨범 상세: 헤더(앨범 좋아요 하트 포함) + 곡 목록 */
 @Composable
 fun AlbumDetail(
     album: Album,
     nowId: String?,
+    liked: Boolean,
+    onToggleLike: () -> Unit,
     onPlay: (Int) -> Unit,
     modifier: Modifier = Modifier
 ) {
@@ -223,11 +228,18 @@ fun AlbumDetail(
     Column(modifier = modifier) {
         Row(verticalAlignment = Alignment.CenterVertically) {
             AlbumArt(album, Modifier.width(110.dp).aspectRatio(1f))
-            Column(modifier = Modifier.padding(start = 16.dp)) {
+            Column(modifier = Modifier.weight(1f).padding(start = 16.dp)) {
                 Text(album.name, fontSize = 20.sp, fontWeight = FontWeight.Bold)
                 Text(album.artist, color = colors.textSecondary)
                 val yearText = if (album.year > 0) "${album.year} · " else ""
                 Text("$yearText${album.tracks.size}곡", color = colors.textSecondary, fontSize = 12.sp)
+            }
+            IconButton(onClick = onToggleLike) {
+                Icon(
+                    imageVector = if (liked) Icons.Filled.Favorite else Icons.Filled.FavoriteBorder,
+                    contentDescription = if (liked) "앨범 좋아요 해제" else "앨범 좋아요",
+                    tint = if (liked) LikeColor else colors.textPrimary
+                )
             }
         }
         LazyColumn(modifier = Modifier.fillMaxWidth().weight(1f).padding(top = 12.dp)) {
@@ -267,7 +279,7 @@ fun AlbumDetail(
 fun PlaceholderTab(text: String, modifier: Modifier = Modifier) {
     val colors = LocalAppColors.current
     Box(modifier = modifier.fillMaxSize(), contentAlignment = Alignment.Center) {
-        Text(text, color = colors.textSecondary, fontSize = 14.sp)
+        Text(text, color = colors.textSecondary, fontSize = 14.sp, textAlign = TextAlign.Center)
     }
 }
 
