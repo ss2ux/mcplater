@@ -1,7 +1,9 @@
 package com.ss2ux.mplater
 
 import android.graphics.Bitmap
+import androidx.compose.animation.Crossfade
 import androidx.compose.animation.animateColorAsState
+import androidx.compose.animation.core.LinearEasing
 import androidx.compose.animation.core.animateFloatAsState
 import androidx.compose.animation.core.tween
 import androidx.compose.foundation.ExperimentalFoundationApi
@@ -19,6 +21,8 @@ import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.aspectRatio
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.layout.widthIn
@@ -30,6 +34,7 @@ import androidx.compose.foundation.lazy.grid.LazyVerticalGrid
 import androidx.compose.foundation.lazy.grid.rememberLazyGridState
 import androidx.compose.foundation.lazy.grid.items
 import androidx.compose.foundation.rememberScrollState
+import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.filled.Add
@@ -57,6 +62,12 @@ import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
+import androidx.compose.ui.draw.drawWithContent
+import androidx.compose.ui.geometry.Rect
+import androidx.compose.ui.graphics.Path
+import androidx.compose.ui.graphics.PathMeasure
+import androidx.compose.ui.graphics.StrokeCap
+import androidx.compose.ui.graphics.drawscope.Stroke
 import androidx.compose.ui.graphics.asImageBitmap
 import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.platform.LocalContext
@@ -67,6 +78,7 @@ import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import androidx.media3.session.MediaController
 import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.delay
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
 
@@ -406,53 +418,151 @@ fun PlaceholderTab(text: String, modifier: Modifier = Modifier) {
     }
 }
 
-/** 하단 미니 플레이어 (눌러서 재생 화면 열기) */
+/** 알약 테두리 경로: 위쪽 가운데에서 시작해 시계 방향으로 한 바퀴 */
+private fun pillPath(w: Float, h: Float, inset: Float): Path {
+    val left = inset
+    val top = inset
+    val right = w - inset
+    val bottom = h - inset
+    val r = (bottom - top) / 2f
+    val p = Path()
+    p.moveTo((left + right) / 2f, top)
+    p.lineTo(right - r, top)
+    p.arcTo(Rect(right - 2 * r, top, right, bottom), -90f, 180f, false)
+    p.lineTo(left + r, bottom)
+    p.arcTo(Rect(left, top, left + 2 * r, bottom), 90f, 180f, false)
+    p.lineTo((left + right) / 2f, top)
+    return p
+}
+
+/**
+ * 하단 알약 모양 미니 플레이어 (눌러서 재생 화면 열기).
+ * 왼쪽 원형 앨범아트, 제목/아티스트(길면 흘러감), 이전/재생·일시정지/다음.
+ * 재생 진행은 알약 테두리를 따라 위 가운데에서 시계 방향으로 채워짐.
+ */
+@OptIn(ExperimentalFoundationApi::class)
 @Composable
 fun MiniPlayer(
     title: String,
     artist: String,
+    album: Album?,
     isPlaying: Boolean,
     controller: MediaController?,
     onOpen: () -> Unit
 ) {
     val colors = LocalAppColors.current
+
+    // 재생 진행률 (재생 중에는 0.25초마다 갱신)
+    var progress by remember { mutableStateOf(0f) }
+    LaunchedEffect(controller, isPlaying, title) {
+        val c = controller ?: return@LaunchedEffect
+        while (true) {
+            val d = c.duration
+            progress = if (d > 0) (c.currentPosition.toFloat() / d.toFloat()).coerceIn(0f, 1f) else 0f
+            if (!isPlaying) break
+            delay(250)
+        }
+    }
+    val shownProgress by animateFloatAsState(
+        targetValue = progress,
+        animationSpec = tween(250, easing = LinearEasing),
+        label = "miniProgress"
+    )
+
+    val trackColor = colors.textSecondary.copy(alpha = 0.25f)
+    val progressColor = colors.accent
+
     Surface(
-        shape = RoundedCornerShape(32.dp),
+        shape = CircleShape,
         color = colors.surface,
+        shadowElevation = 6.dp,
         modifier = Modifier
             .fillMaxWidth()
             .padding(vertical = 8.dp)
-            .clip(RoundedCornerShape(32.dp))
-            .clickable { onOpen() }
+            .height(64.dp)
     ) {
         Row(
-            modifier = Modifier.padding(start = 20.dp, end = 8.dp, top = 4.dp, bottom = 4.dp),
+            modifier = Modifier
+                .fillMaxSize()
+                .clip(CircleShape)
+                .clickable { onOpen() }
+                .drawWithContent {
+                    drawContent()
+                    val stroke = 2.5.dp.toPx()
+                    val path = pillPath(size.width, size.height, stroke / 2f)
+                    drawPath(path, trackColor, style = Stroke(width = stroke))
+                    if (shownProgress > 0.003f) {
+                        val pm = PathMeasure()
+                        pm.setPath(path, false)
+                        val seg = Path()
+                        pm.getSegment(0f, pm.length * shownProgress, seg, true)
+                        drawPath(
+                            seg, progressColor,
+                            style = Stroke(width = stroke, cap = StrokeCap.Round)
+                        )
+                    }
+                }
+                .padding(start = 10.dp, end = 12.dp),
             verticalAlignment = Alignment.CenterVertically
         ) {
-            Column(modifier = Modifier.weight(1f)) {
+            // 원형 앨범아트
+            Box(
+                modifier = Modifier
+                    .size(46.dp)
+                    .clip(CircleShape)
+                    .background(colors.placeholder),
+                contentAlignment = Alignment.Center
+            ) {
+                if (album != null) {
+                    AlbumArt(album, Modifier.fillMaxSize())
+                } else {
+                    Text("♪", fontSize = 20.sp, color = colors.textSecondary)
+                }
+            }
+            Column(
+                modifier = Modifier.weight(1f).padding(horizontal = 12.dp)
+            ) {
                 Text(
                     title, fontWeight = FontWeight.Bold, fontSize = 14.sp,
-                    maxLines = 1, overflow = TextOverflow.Ellipsis
+                    maxLines = 1, softWrap = false,
+                    modifier = Modifier.basicMarquee(
+                        iterations = Int.MAX_VALUE, delayMillis = 1500, velocity = 40.dp
+                    )
                 )
                 Text(
                     artist, fontSize = 12.sp, color = colors.textSecondary,
-                    maxLines = 1, overflow = TextOverflow.Ellipsis
+                    maxLines = 1, softWrap = false,
+                    modifier = Modifier.basicMarquee(
+                        iterations = Int.MAX_VALUE, delayMillis = 1500, velocity = 40.dp
+                    )
                 )
             }
-            IconButton(onClick = { controller?.seekToPreviousMediaItem() }) {
+            IconButton(
+                onClick = { controller?.seekToPreviousMediaItem() },
+                modifier = Modifier.size(40.dp)
+            ) {
                 Icon(Icons.Filled.SkipPrevious, contentDescription = "이전", tint = colors.textPrimary)
             }
-            IconButton(onClick = {
-                val c = controller ?: return@IconButton
-                if (c.isPlaying) c.pause() else c.play()
-            }) {
-                Icon(
-                    if (isPlaying) Icons.Filled.Pause else Icons.Filled.PlayArrow,
-                    contentDescription = if (isPlaying) "일시정지" else "재생",
-                    tint = colors.textPrimary
-                )
+            IconButton(
+                onClick = {
+                    val c = controller ?: return@IconButton
+                    if (c.isPlaying) c.pause() else c.play()
+                },
+                modifier = Modifier.size(44.dp)
+            ) {
+                Crossfade(targetState = isPlaying, animationSpec = tween(150), label = "miniPlayPause") { playing ->
+                    Icon(
+                        if (playing) Icons.Filled.Pause else Icons.Filled.PlayArrow,
+                        contentDescription = if (playing) "일시정지" else "재생",
+                        tint = colors.textPrimary,
+                        modifier = Modifier.size(30.dp)
+                    )
+                }
             }
-            IconButton(onClick = { controller?.seekToNextMediaItem() }) {
+            IconButton(
+                onClick = { controller?.seekToNextMediaItem() },
+                modifier = Modifier.size(40.dp)
+            ) {
                 Icon(Icons.Filled.SkipNext, contentDescription = "다음", tint = colors.textPrimary)
             }
         }
