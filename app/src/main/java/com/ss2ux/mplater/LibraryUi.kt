@@ -7,6 +7,7 @@ import androidx.compose.animation.core.tween
 import androidx.compose.foundation.ExperimentalFoundationApi
 import androidx.compose.foundation.Image
 import androidx.compose.foundation.background
+import androidx.compose.foundation.basicMarquee
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.horizontalScroll
 import androidx.compose.foundation.layout.Arrangement
@@ -18,6 +19,7 @@ import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.width
+import androidx.compose.foundation.layout.widthIn
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.lazy.grid.GridCells
@@ -214,7 +216,11 @@ fun ArtistGrid(
     }
 }
 
-/** 앨범 상세: 헤더(앨범 좋아요 하트 포함) + 곡 목록 */
+/**
+ * 앨범 상세: 큰 앨범아트 + 아래에 앨범명/아티스트(길면 옆으로 흘러가며 표시) + 앨범 좋아요 하트,
+ * 그 아래 곡 목록. 머리 부분은 곡 목록과 함께 스크롤됨.
+ */
+@OptIn(ExperimentalFoundationApi::class)
 @Composable
 fun AlbumDetail(
     album: Album,
@@ -225,51 +231,88 @@ fun AlbumDetail(
     modifier: Modifier = Modifier
 ) {
     val colors = LocalAppColors.current
-    Column(modifier = modifier) {
-        Row(verticalAlignment = Alignment.CenterVertically) {
-            AlbumArt(album, Modifier.width(110.dp).aspectRatio(1f))
-            Column(modifier = Modifier.weight(1f).padding(start = 16.dp)) {
-                Text(album.name, fontSize = 20.sp, fontWeight = FontWeight.Bold)
-                Text(album.artist, color = colors.textSecondary)
-                val yearText = if (album.year > 0) "${album.year} · " else ""
-                Text("$yearText${album.tracks.size}곡", color = colors.textSecondary, fontSize = 12.sp)
-            }
-            IconButton(onClick = onToggleLike) {
-                Icon(
-                    imageVector = if (liked) Icons.Filled.Favorite else Icons.Filled.FavoriteBorder,
-                    contentDescription = if (liked) "앨범 좋아요 해제" else "앨범 좋아요",
-                    tint = if (liked) LikeColor else colors.textPrimary
-                )
-            }
-        }
-        LazyColumn(modifier = Modifier.fillMaxWidth().weight(1f).padding(top = 12.dp)) {
-            items(album.tracks.size) { index ->
-                val t = album.tracks[index]
-                val isCurrent = nowId == t.id.toString()
-                val color by animateColorAsState(
-                    targetValue = if (isCurrent) colors.accent else colors.textPrimary,
-                    animationSpec = tween(250),
-                    label = "trackColor"
+    LazyColumn(modifier = modifier.fillMaxSize()) {
+        item {
+            Column(modifier = Modifier.fillMaxWidth().padding(bottom = 8.dp)) {
+                AlbumArt(
+                    album,
+                    Modifier
+                        .fillMaxWidth(0.62f)
+                        .widthIn(max = 260.dp)
+                        .aspectRatio(1f)
                 )
                 Row(
-                    modifier = Modifier
-                        .fillMaxWidth()
-                        .clickable { onPlay(index) }
-                        .padding(vertical = 12.dp),
+                    modifier = Modifier.fillMaxWidth().padding(top = 12.dp),
                     verticalAlignment = Alignment.CenterVertically
                 ) {
-                    Text(
-                        "${t.trackNo % 1000}", color = colors.textSecondary,
-                        modifier = Modifier.width(32.dp)
-                    )
-                    Text(
-                        t.title, modifier = Modifier.weight(1f),
-                        maxLines = 1, overflow = TextOverflow.Ellipsis,
-                        fontWeight = if (isCurrent) FontWeight.Bold else FontWeight.Normal,
-                        color = color
-                    )
-                    Text(formatTime(t.durationMs), color = colors.textSecondary, fontSize = 12.sp)
+                    Column(modifier = Modifier.weight(1f)) {
+                        // 이름이 길면 말줄임(…) 대신 옆으로 천천히 흘러감 (짧으면 가만히 있음)
+                        Text(
+                            album.name,
+                            fontSize = 20.sp,
+                            fontWeight = FontWeight.Bold,
+                            maxLines = 1,
+                            softWrap = false,
+                            modifier = Modifier.basicMarquee(
+                                iterations = Int.MAX_VALUE,
+                                delayMillis = 1500,
+                                velocity = 40.dp
+                            )
+                        )
+                        Text(
+                            album.artist,
+                            color = colors.textSecondary,
+                            maxLines = 1,
+                            softWrap = false,
+                            modifier = Modifier.basicMarquee(
+                                iterations = Int.MAX_VALUE,
+                                delayMillis = 1500,
+                                velocity = 40.dp
+                            )
+                        )
+                        val yearText = if (album.year > 0) "${album.year} · " else ""
+                        Text(
+                            "$yearText${album.tracks.size}곡",
+                            color = colors.textSecondary,
+                            fontSize = 12.sp
+                        )
+                    }
+                    IconButton(onClick = onToggleLike) {
+                        Icon(
+                            imageVector = if (liked) Icons.Filled.Favorite else Icons.Filled.FavoriteBorder,
+                            contentDescription = if (liked) "앨범 좋아요 해제" else "앨범 좋아요",
+                            tint = if (liked) LikeColor else colors.textPrimary
+                        )
+                    }
                 }
+            }
+        }
+        items(album.tracks.size) { index ->
+            val t = album.tracks[index]
+            val isCurrent = nowId == t.id.toString()
+            val color by animateColorAsState(
+                targetValue = if (isCurrent) colors.accent else colors.textPrimary,
+                animationSpec = tween(250),
+                label = "trackColor"
+            )
+            Row(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .clickable { onPlay(index) }
+                    .padding(vertical = 12.dp),
+                verticalAlignment = Alignment.CenterVertically
+            ) {
+                Text(
+                    "${t.trackNo % 1000}", color = colors.textSecondary,
+                    modifier = Modifier.width(32.dp)
+                )
+                Text(
+                    t.title, modifier = Modifier.weight(1f),
+                    maxLines = 1, overflow = TextOverflow.Ellipsis,
+                    fontWeight = if (isCurrent) FontWeight.Bold else FontWeight.Normal,
+                    color = color
+                )
+                Text(formatTime(t.durationMs), color = colors.textSecondary, fontSize = 12.sp)
             }
         }
     }
