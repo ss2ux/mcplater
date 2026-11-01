@@ -9,6 +9,7 @@ import androidx.compose.foundation.Image
 import androidx.compose.foundation.background
 import androidx.compose.foundation.basicMarquee
 import androidx.compose.foundation.clickable
+import androidx.compose.foundation.combinedClickable
 import androidx.compose.foundation.horizontalScroll
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
@@ -195,10 +196,13 @@ fun AlbumGrid(
 fun ArtistGrid(
     groups: List<ArtistGroup>,
     onClick: (ArtistGroup) -> Unit,
+    coverPrefix: String,
     modifier: Modifier = Modifier,
     state: LazyGridState = rememberLazyGridState()
 ) {
     val colors = LocalAppColors.current
+    val covers = rememberCoverStore()
+    var pickGroup by remember { mutableStateOf<ArtistGroup?>(null) }
     LazyVerticalGrid(
         state = state,
         columns = GridCells.Adaptive(150.dp),
@@ -207,11 +211,15 @@ fun ArtistGrid(
         modifier = modifier
     ) {
         items(groups, key = { it.name }) { g ->
+            // 대표 앨범: 내가 고른 앨범, 안 골랐으면 가장 최신 앨범. 길게 누르면 고르기 창
+            val rep = covers.pick("$coverPrefix:${g.name}", g.albums) ?: g.albums.first()
             Column(
-                modifier = Modifier
-                    .clickable { onClick(g) }
+                modifier = Modifier.combinedClickable(
+                    onClick = { onClick(g) },
+                    onLongClick = { pickGroup = g }
+                )
             ) {
-                AlbumArt(g.albums.first(), Modifier.fillMaxWidth().aspectRatio(1f))
+                AlbumArt(rep, Modifier.fillMaxWidth().aspectRatio(1f))
                 Text(
                     g.name, fontWeight = FontWeight.Bold, fontSize = 14.sp,
                     maxLines = 1, overflow = TextOverflow.Ellipsis,
@@ -223,6 +231,25 @@ fun ArtistGrid(
                 )
             }
         }
+    }
+
+    val pg = pickGroup
+    if (pg != null) {
+        val key = "$coverPrefix:${pg.name}"
+        CoverPickerDialog(
+            title = "\"${pg.name}\" 대표 앨범아트",
+            albums = pg.albums,
+            currentPath = (covers.pick(key, pg.albums) ?: pg.albums.first()).path,
+            onPick = { a ->
+                covers.set(key, a.path)
+                pickGroup = null
+            },
+            onReset = {
+                covers.clear(key)
+                pickGroup = null
+            },
+            onDismiss = { pickGroup = null }
+        )
     }
 }
 
