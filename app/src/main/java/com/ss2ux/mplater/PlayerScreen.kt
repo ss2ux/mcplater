@@ -40,6 +40,7 @@ import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.filled.Add
+import androidx.compose.material.icons.filled.Favorite
 import androidx.compose.material.icons.filled.FavoriteBorder
 import androidx.compose.material.icons.filled.KeyboardArrowDown
 import androidx.compose.material.icons.filled.Pause
@@ -105,6 +106,8 @@ fun PlayerScreen(
     title: String,
     artist: String,
     isPlaying: Boolean,
+    liked: Boolean,
+    onToggleLike: () -> Unit,
     subtitle: SubtitleResult?,
     subtitleStatus: String,
     onClose: () -> Unit
@@ -170,9 +173,6 @@ fun PlayerScreen(
     }
     val onPrev: () -> Unit = { controller?.seekToPreviousMediaItem() }
     val onNext: () -> Unit = { controller?.seekToNextMediaItem() }
-    val onLike: () -> Unit = {
-        Toast.makeText(context, "좋아요는 다음 단계에서 연결됩니다", Toast.LENGTH_SHORT).show()
-    }
     val onAddPlaylist: () -> Unit = {
         Toast.makeText(context, "플레이리스트 추가는 다음 단계에서 연결됩니다", Toast.LENGTH_SHORT).show()
     }
@@ -220,8 +220,8 @@ fun PlayerScreen(
                         }
                         LandscapeControls(
                             controller, isPlaying, positionMs, durationMs,
-                            shuffleOn, repeatMode,
-                            onOpenTrackList, onLike, onAddPlaylist,
+                            shuffleOn, repeatMode, liked,
+                            onOpenTrackList, onToggleLike, onAddPlaylist,
                             onToggleShuffle, onPrev, onPlayPause, onNext, onCycleRepeat
                         )
                     }
@@ -300,8 +300,8 @@ fun PlayerScreen(
 
                     PortraitControls(
                         controller, isPlaying, positionMs, durationMs,
-                        shuffleOn, repeatMode,
-                        onOpenTrackList, onLike, onAddPlaylist,
+                        shuffleOn, repeatMode, liked,
+                        onOpenTrackList, onToggleLike, onAddPlaylist,
                         onToggleShuffle, onPrev, onPlayPause, onNext, onCycleRepeat
                     )
                 }
@@ -347,6 +347,18 @@ private fun PlayerIcon(
     IconButton(onClick = onClick, modifier = Modifier.size(44.dp)) {
         Icon(icon, contentDescription = desc, tint = tint, modifier = Modifier.size(size))
     }
+}
+
+/** 하트: 좋아요 상태면 채워진 분홍 하트, 아니면 흰 선형 하트 */
+@Composable
+private fun HeartIcon(liked: Boolean, size: Dp = 24.dp, onClick: () -> Unit) {
+    PlayerIcon(
+        icon = if (liked) Icons.Filled.Favorite else Icons.Filled.FavoriteBorder,
+        desc = if (liked) "좋아요 해제" else "좋아요",
+        tint = if (liked) LikeColor else PWhite,
+        size = size,
+        onClick = onClick
+    )
 }
 
 /** 재생/일시정지: 같은 원형 버튼 안에서 아이콘만 바뀜 */
@@ -403,6 +415,7 @@ private fun PortraitControls(
     durationMs: Long,
     shuffleOn: Boolean,
     repeatMode: Int,
+    liked: Boolean,
     onTrackList: () -> Unit,
     onLike: () -> Unit,
     onAdd: () -> Unit,
@@ -422,7 +435,7 @@ private fun PortraitControls(
             verticalAlignment = Alignment.CenterVertically
         ) {
             PlayerIcon(Icons.Filled.QueueMusic, "트랙리스트", onClick = onTrackList)
-            PlayerIcon(Icons.Filled.FavoriteBorder, "좋아요", onClick = onLike)
+            HeartIcon(liked, onClick = onLike)
             PlayerIcon(Icons.Filled.Add, "플레이리스트에 추가", onClick = onAdd)
         }
         PlayerSlider(
@@ -472,6 +485,7 @@ private fun LandscapeControls(
     durationMs: Long,
     shuffleOn: Boolean,
     repeatMode: Int,
+    liked: Boolean,
     onTrackList: () -> Unit,
     onLike: () -> Unit,
     onAdd: () -> Unit,
@@ -508,7 +522,7 @@ private fun LandscapeControls(
             verticalAlignment = Alignment.CenterVertically
         ) {
             PlayerIcon(Icons.Filled.QueueMusic, "트랙리스트", size = 22.dp, onClick = onTrackList)
-            PlayerIcon(Icons.Filled.FavoriteBorder, "좋아요", size = 22.dp, onClick = onLike)
+            HeartIcon(liked, size = 22.dp, onClick = onLike)
             PlayerIcon(Icons.Filled.Add, "플레이리스트에 추가", size = 22.dp, onClick = onAdd)
             PlayerIcon(
                 Icons.Filled.Shuffle, "셔플", size = 22.dp,
