@@ -312,11 +312,7 @@ fun LyricsList(
     ) {
         itemsIndexed(cues) { i, cue ->
             val cur = i == idx && active
-            val lineColor by animateColorAsState(
-                targetValue = if (cur) colors.lyricCurrent else colors.lyricOther,
-                animationSpec = tween(300),
-                label = "lyricColor"
-            )
+                        val lineColor = if (cur) colors.lyricCurrent else colors.lyricOther
             val lineSize by animateFloatAsState(
                 targetValue = if (cur) 18f else 16f,
                 animationSpec = tween(300),
