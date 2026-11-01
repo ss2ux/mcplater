@@ -672,6 +672,20 @@ fun AppScreen(resumeTick: Int, themeIdx: Int, onTheme: (Int) -> Unit) {
             val plDb = context.getDatabasePath("playlists.db")
             val likeDbText = if (likeDb.exists()) "있음 (${likeDb.length()}바이트)" else "없음"
             val plDbText = if (plDb.exists()) "있음 (${plDb.length()}바이트)" else "없음"
+            var dbRead by remember { mutableStateOf("읽는 중...") }
+            LaunchedEffect(Unit) {
+                dbRead = withContext(Dispatchers.IO) {
+                    try {
+                        val d1 = AppDb.get(context).likeDao()
+                        val d2 = PlaylistDb.get(context).dao()
+                        "곡 ${d1.allTrackKeys().size} · 앨범 ${d1.allAlbumKeys().size} · 플레이리스트 ${d2.allPlaylists().size}"
+                    } catch (e: Throwable) {
+                        "읽기 실패: $e"
+                    }
+                }
+            }
+            val storeError = prefs.getString("storeError", null) ?: "없음"
+            val folderSaved = prefs.getString("folder", null) ?: "(없음)"
             AlertDialog(
                 onDismissRequest = { statusDialog = false },
                 title = { Text("저장 상태") },
@@ -682,7 +696,10 @@ fun AppScreen(resumeTick: Int, themeIdx: Int, onTheme: (Int) -> Unit) {
                             "좋아요 저장 파일: $likeDbText\n" +
                             "플레이리스트 저장 파일: $plDbText\n\n" +
                             "좋아요 곡 ${likes.trackKeys.size}개 · 앨범 ${likes.albumKeys.size}개\n" +
-                            "플레이리스트 ${playlists.playlists.size}개",
+                            "플레이리스트 ${playlists.playlists.size}개\n\n" +
+                            "DB에서 직접 읽은 값: $dbRead\n" +
+                            "저장된 음악 폴더: $folderSaved\n" +
+                            "저장 오류 기록: $storeError",
                         fontSize = 14.sp
                     )
                 },
