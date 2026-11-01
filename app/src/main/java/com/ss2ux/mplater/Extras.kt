@@ -20,9 +20,12 @@ import androidx.compose.ui.unit.sp
 /** 검색 화면일 때 tab 값으로 쓰는 특수 번호 (0~4는 실제 탭) */
 const val SEARCH_TAB = 99
 
-/** 저장된 탭 순서를 읽음. 값이 이상하면 기본 순서(0,1,2,3,4) */
+/** 기본 탭 순서: 좋아요(0) / 앨범(1) / 장르(3) / 아티스트(2) / 플레이리스트(4) */
+val DEFAULT_TAB_ORDER = listOf(0, 1, 3, 2, 4)
+
+/** 저장된 탭 순서를 읽음. 값이 이상하면 기본 순서 */
 fun loadTabOrder(prefs: SharedPreferences): List<Int> {
-    val default = TAB_TITLES.indices.toList()
+    val default = DEFAULT_TAB_ORDER
     val saved = prefs.getString("tabOrder", null) ?: return default
     val list = saved.split(',').mapNotNull { it.trim().toIntOrNull() }
     return if (list.size == default.size && list.toSet() == default.toSet()) list else default
@@ -116,7 +119,7 @@ fun TabOrderDialog(
             TextButton(onClick = onDismiss) { Text("완료") }
         },
         dismissButton = {
-            TextButton(onClick = { onChange(TAB_TITLES.indices.toList()) }) { Text("처음 순서로") }
+            TextButton(onClick = { onChange(DEFAULT_TAB_ORDER) }) { Text("처음 순서로") }
         }
     )
 }
