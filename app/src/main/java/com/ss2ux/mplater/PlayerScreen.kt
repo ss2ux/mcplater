@@ -64,8 +64,6 @@ import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.withContext
 
-private val LyricBlue = Color(0xFF1565C0)
-
 @OptIn(ExperimentalAnimationApi::class)
 @Composable
 fun PlayerScreen(
@@ -79,6 +77,7 @@ fun PlayerScreen(
     subtitleStatus: String,
     onClose: () -> Unit
 ) {
+    val colors = LocalAppColors.current
     val landscape = LocalConfiguration.current.orientation == Configuration.ORIENTATION_LANDSCAPE
     var fullLyrics by rememberSaveable { mutableStateOf(false) }
     var positionMs by remember { mutableStateOf(0L) }
@@ -104,7 +103,7 @@ fun PlayerScreen(
         if (fullLyrics && !landscape) fullLyrics = false else onClose()
     }
 
-    Surface(modifier = Modifier.fillMaxSize(), color = Color.White) {
+    Surface(modifier = Modifier.fillMaxSize(), color = colors.background) {
         if (landscape) {
             // ---- 가로: 왼쪽 큰 앨범아트 / 오른쪽 자막 + 컨트롤 ----
             Row(modifier = Modifier.fillMaxSize().padding(16.dp)) {
@@ -114,7 +113,7 @@ fun PlayerScreen(
                 ) {
                     Row(verticalAlignment = Alignment.CenterVertically) {
                         TextButton(onClick = onClose) {
-                            Text("⌄", fontSize = 28.sp, color = Color.DarkGray)
+                            Text("⌄", fontSize = 28.sp, color = colors.textPrimary)
                         }
                         Column(modifier = Modifier.weight(1f)) {
                             Text(
@@ -122,7 +121,7 @@ fun PlayerScreen(
                                 maxLines = 1, overflow = TextOverflow.Ellipsis
                             )
                             Text(
-                                artist, fontSize = 12.sp, color = Color.Gray,
+                                artist, fontSize = 12.sp, color = colors.textSecondary,
                                 maxLines = 1, overflow = TextOverflow.Ellipsis
                             )
                         }
@@ -134,7 +133,7 @@ fun PlayerScreen(
                             modifier = Modifier.weight(1f).fillMaxWidth(),
                             contentAlignment = Alignment.Center
                         ) {
-                            Text(subtitleStatus, fontSize = 13.sp, color = Color.Gray)
+                            Text(subtitleStatus, fontSize = 13.sp, color = colors.textSecondary)
                         }
                     }
                     PlayerControls(controller, isPlaying, positionMs, durationMs)
@@ -152,7 +151,7 @@ fun PlayerScreen(
                     horizontalArrangement = Arrangement.SpaceBetween
                 ) {
                     TextButton(onClick = onClose) {
-                        Text("⌄", fontSize = 28.sp, color = Color.DarkGray)
+                        Text("⌄", fontSize = 28.sp, color = colors.textPrimary)
                     }
                     if (cues.isNotEmpty()) {
                         TextButton(onClick = { fullLyrics = !fullLyrics }) {
@@ -177,7 +176,7 @@ fun PlayerScreen(
                                 maxLines = 1, overflow = TextOverflow.Ellipsis
                             )
                             Text(
-                                artist, fontSize = 12.sp, color = Color.Gray,
+                                artist, fontSize = 12.sp, color = colors.textSecondary,
                                 maxLines = 1, overflow = TextOverflow.Ellipsis
                             )
                             LyricsList(cues, idx, active, onSeek, Modifier.weight(1f).fillMaxWidth())
@@ -201,7 +200,7 @@ fun PlayerScreen(
                                 modifier = Modifier.fillMaxWidth().padding(top = 16.dp)
                             )
                             Text(
-                                artist, fontSize = 14.sp, color = Color.Gray,
+                                artist, fontSize = 14.sp, color = colors.textSecondary,
                                 maxLines = 1, overflow = TextOverflow.Ellipsis,
                                 textAlign = TextAlign.Center,
                                 modifier = Modifier.fillMaxWidth()
@@ -230,12 +229,13 @@ fun MiniLyrics(
     modifier: Modifier,
     onClick: () -> Unit
 ) {
+    val colors = LocalAppColors.current
     Box(
         modifier = modifier.clickable(enabled = cues.isNotEmpty(), onClick = onClick),
         contentAlignment = Alignment.Center
     ) {
         if (cues.isEmpty()) {
-            Text(status, fontSize = 13.sp, color = Color.Gray)
+            Text(status, fontSize = 13.sp, color = colors.textSecondary)
         } else {
             // 첫 자막 전에는 맨 처음 자막부터 보여줌 (강조는 하지 않음)
             val center = idx.coerceAtLeast(0)
@@ -258,11 +258,7 @@ fun MiniLyrics(
                             cue?.text ?: " ",
                             fontSize = if (i == c) 17.sp else 13.sp,
                             fontWeight = if (isCur) FontWeight.Bold else FontWeight.Normal,
-                            color = when {
-                                isCur -> LyricBlue
-                                i == c -> Color.DarkGray
-                                else -> Color.Gray
-                            },
+                            color = if (isCur) colors.lyricCurrent else colors.lyricOther,
                             maxLines = 1,
                             overflow = TextOverflow.Ellipsis,
                             textAlign = TextAlign.Center,
@@ -284,6 +280,7 @@ fun LyricsList(
     onSeek: (Long) -> Unit,
     modifier: Modifier = Modifier
 ) {
+    val colors = LocalAppColors.current
     val listState = rememberLazyListState(
         initialFirstVisibleItemIndex = (idx - 2).coerceAtLeast(0)
     )
@@ -309,7 +306,7 @@ fun LyricsList(
         itemsIndexed(cues) { i, cue ->
             val cur = i == idx && active
             val lineColor by animateColorAsState(
-                targetValue = if (cur) LyricBlue else Color(0xFF777777),
+                targetValue = if (cur) colors.lyricCurrent else colors.lyricOther,
                 animationSpec = tween(300),
                 label = "lyricColor"
             )
@@ -343,6 +340,7 @@ fun PlayerControls(
     positionMs: Long,
     durationMs: Long
 ) {
+    val colors = LocalAppColors.current
     var dragging by remember { mutableStateOf<Float?>(null) }
     val max = durationMs.coerceAtLeast(1L).toFloat()
     Column(modifier = Modifier.fillMaxWidth()) {
@@ -360,8 +358,8 @@ fun PlayerControls(
             modifier = Modifier.fillMaxWidth().padding(horizontal = 16.dp),
             horizontalArrangement = Arrangement.SpaceBetween
         ) {
-            Text(formatTime(dragging?.toLong() ?: positionMs), fontSize = 12.sp, color = Color.Gray)
-            Text(formatTime(durationMs), fontSize = 12.sp, color = Color.Gray)
+            Text(formatTime(dragging?.toLong() ?: positionMs), fontSize = 12.sp, color = colors.textSecondary)
+            Text(formatTime(durationMs), fontSize = 12.sp, color = colors.textSecondary)
         }
         Row(
             modifier = Modifier.fillMaxWidth(),
@@ -386,6 +384,7 @@ fun PlayerControls(
 @Composable
 fun BigArt(album: Album?, track: Track?, modifier: Modifier = Modifier) {
     val context = LocalContext.current
+    val colors = LocalAppColors.current
     val bmp by produceState<Bitmap?>(null, track?.id) {
         value = withContext(Dispatchers.IO) {
             var b: Bitmap? = null
@@ -401,7 +400,7 @@ fun BigArt(album: Album?, track: Track?, modifier: Modifier = Modifier) {
         }
     }
     Box(
-        modifier = modifier.clip(RoundedCornerShape(28.dp)).background(Color(0xFFDDDDDD)),
+        modifier = modifier.clip(RoundedCornerShape(28.dp)).background(colors.placeholder),
         contentAlignment = Alignment.Center
     ) {
         Crossfade(
@@ -419,7 +418,7 @@ fun BigArt(album: Album?, track: Track?, modifier: Modifier = Modifier) {
                         modifier = Modifier.fillMaxSize()
                     )
                 } else {
-                    Text("♪", fontSize = 64.sp, color = Color.Gray)
+                    Text("♪", fontSize = 64.sp, color = colors.textSecondary)
                 }
             }
         }
