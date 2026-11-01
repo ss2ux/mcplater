@@ -4,6 +4,7 @@ import android.content.Context
 import android.content.Intent
 import android.net.Uri
 import android.os.Bundle
+import android.provider.DocumentsContract
 import androidx.activity.ComponentActivity
 import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.compose.setContent
@@ -15,7 +16,6 @@ import androidx.compose.material3.*
 import androidx.compose.runtime.*
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.unit.dp
-import androidx.documentfile.provider.DocumentFile
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.withContext
 
@@ -24,21 +24,55 @@ data class TrackItem(val name: String, val folder: String, val hasSubtitle: Bool
 val AUDIO_EXT = setOf("mp3", "flac", "m4a", "wav", "ogg", "aac", "opus")
 val SUB_EXT = listOf("vtt", "srt", "lrc")
 
-// 선택한 폴더 안을 끝까지 훑어서 음악 파일을 찾는다
-fun scan(dir: DocumentFile, path: String, out: MutableList<TrackItem>) {
-    val children = dir.listFiles()
-    val names = children.mapNotNull { it.name?.lowercase() }.toSet()
-    for (f in children) {
-        val n = f.name ?: continue
-        if (f.isDirectory) {
-            scan(f, if (path.isEmpty()) n else "$path/$n", out)
-        } else if (n.substringAfterLast('.', "").lowercase() in AUDIO_EXT) {
+// 폴더 하나를 "한 번의 질문"으로 읽는다 (이름, 종류를 한꺼번에 받음)
+fun scan(
+    ctx: Context,
+    treeUri: Uri,
+    docId: String,
+    path: String,
+    out: MutableList<TrackItem>,
+    onProgress: (Int) -> Unit
+) {
+    val childrenUri = DocumentsContract.buildChildDocumentsUriUsingTree(treeUri, docId)
+    val fileNames = ArrayList<String>()
+    val dirs = ArrayList<Pair<String, String>>() // 이름, 문서ID
+    val names = HashSet<String>()
+
+    ctx.contentResolver.query(
+        childrenUri,
+        arrayOf(
+            DocumentsContract.Document.COLUMN_DOCUMENT_ID,
+            DocumentsContract.Document.COLUMN_DISPLAY_NAME,
+            DocumentsContract.Document.COLUMN_MIME_TYPE
+        ),
+        null, null, null
+    )?.use { c ->
+        while (c.moveToNext()) {
+            val id = c.getString(0) ?: continue
+            val name = c.getString(1) ?: continue
+            val mime = c.getString(2)
+            if (mime == DocumentsContract.Document.MIME_TYPE_DIR) {
+                dirs += name to id
+            } else {
+                fileNames += name
+                names += name.lowercase()
+            }
+        }
+    }
+
+    for (n in fileNames) {
+        if (n.substringAfterLast('.', "").lowercase() in AUDIO_EXT) {
             val lower = n.lowercase()
             val base = lower.substringBeforeLast('.')
             // "곡.mp3.vtt" 와 "곡.vtt" 두 형식 모두 확인
             val has = SUB_EXT.any { e -> "$lower.$e" in names || "$base.$e" in names }
             out += TrackItem(n, path, has)
         }
+    }
+    onProgress(out.size)
+
+    for ((n, id) in dirs) {
+        scan(ctx, treeUri, id, if (path.isEmpty()) n else "$path/$n", out, onProgress)
     }
 }
 
@@ -61,6 +95,7 @@ fun App(ctx: Context) {
     }
     var tracks by remember { mutableStateOf<List<TrackItem>>(emptyList()) }
     var loading by remember { mutableStateOf(false) }
+    var found by remember { mutableStateOf(0) }
 
     val picker = rememberLauncherForActivityResult(
         ActivityResultContracts.OpenDocumentTree()
@@ -77,10 +112,11 @@ fun App(ctx: Context) {
     LaunchedEffect(treeUri) {
         val uri = treeUri ?: return@LaunchedEffect
         loading = true
+        found = 0
         tracks = withContext(Dispatchers.IO) {
-            val list = mutableListOf<TrackItem>()
+            val list = ArrayList<TrackItem>()
             try {
-                DocumentFile.fromTreeUri(ctx, uri)?.let { scan(it, "", list) }
+                scan(ctx, uri, DocumentsContract.getTreeDocumentId(uri), "", list) { found = it }
             } catch (e: Exception) {
             }
             list.sortedWith(compareBy({ it.folder }, { it.name }))
@@ -96,7 +132,7 @@ fun App(ctx: Context) {
         Text(
             when {
                 treeUri == null -> "폴더를 선택해 주세요"
-                loading -> "찾는 중..."
+                loading -> "찾는 중... 지금까지 ${found}곡"
                 else -> "음악 ${tracks.size}곡 (자막 있음 ${tracks.count { it.hasSubtitle }}곡)"
             }
         )
