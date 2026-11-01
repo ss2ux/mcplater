@@ -1,12 +1,5 @@
 package com.ss2ux.mplater
 
-import androidx.compose.material.icons.Icons
-import androidx.compose.material.icons.filled.Pause
-import androidx.compose.material.icons.filled.PlayArrow
-import androidx.compose.material.icons.filled.SkipNext
-import androidx.compose.material.icons.filled.SkipPrevious
-import androidx.compose.material3.Icon
-import androidx.compose.material3.IconButton
 import android.graphics.Bitmap
 import androidx.compose.animation.animateColorAsState
 import androidx.compose.animation.core.animateFloatAsState
@@ -32,8 +25,15 @@ import androidx.compose.foundation.lazy.grid.LazyVerticalGrid
 import androidx.compose.foundation.lazy.grid.items
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.filled.Pause
+import androidx.compose.material.icons.filled.PlayArrow
+import androidx.compose.material.icons.filled.SkipNext
+import androidx.compose.material.icons.filled.SkipPrevious
 import androidx.compose.material3.DropdownMenu
 import androidx.compose.material3.DropdownMenuItem
+import androidx.compose.material3.Icon
+import androidx.compose.material3.IconButton
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
@@ -46,7 +46,6 @@ import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
-import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.asImageBitmap
 import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.platform.LocalContext
@@ -321,6 +320,33 @@ fun MiniPlayer(
             IconButton(onClick = { controller?.seekToNextMediaItem() }) {
                 Icon(Icons.Filled.SkipNext, contentDescription = "다음", tint = colors.textPrimary)
             }
+        }
+    }
+}
+
+@Composable
+fun AlbumArt(album: Album, modifier: Modifier = Modifier) {
+    val context = LocalContext.current
+    val colors = LocalAppColors.current
+    val bmp by produceState<Bitmap?>(ArtCache.get(album.path), album.path) {
+        if (value == null) {
+            value = withContext(Dispatchers.IO) { loadArt(context, album) }
+        }
+    }
+    Box(
+        modifier = modifier.clip(RoundedCornerShape(16.dp)).background(colors.placeholder),
+        contentAlignment = Alignment.Center
+    ) {
+        val b = bmp
+        if (b != null) {
+            Image(
+                bitmap = b.asImageBitmap(),
+                contentDescription = album.name,
+                contentScale = ContentScale.Crop,
+                modifier = Modifier.fillMaxSize()
+            )
+        } else {
+            Text("♪", fontSize = 36.sp, color = colors.textSecondary)
         }
     }
 }
