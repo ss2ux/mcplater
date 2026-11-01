@@ -46,6 +46,7 @@ import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.produceState
@@ -429,9 +430,11 @@ fun MiniPlayer(
 fun AlbumArt(album: Album, modifier: Modifier = Modifier) {
     val context = LocalContext.current
     val colors = LocalAppColors.current
-    val bmp by produceState<Bitmap?>(ArtCache.get(album.path), album.path) {
-        if (value == null) {
-            value = withContext(Dispatchers.IO) { loadArt(context, album) }
+    // 앨범이 바뀌면(예: 대표 앨범을 다른 것으로 고름) 이전 이미지를 버리고 새 앨범의 이미지를 다시 읽음
+    var bmp by remember(album.path) { mutableStateOf<Bitmap?>(ArtCache.get(album.path)) }
+    LaunchedEffect(album.path) {
+        if (bmp == null) {
+            bmp = withContext(Dispatchers.IO) { loadArt(context, album) }
         }
     }
     Box(
