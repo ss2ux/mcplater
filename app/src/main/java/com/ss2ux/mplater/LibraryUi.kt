@@ -172,7 +172,6 @@ fun AlbumGrid(
         items(albums, key = { it.path }) { album ->
             Column(
                 modifier = Modifier
-                    .animateItemPlacement()
                     .clickable { onClick(album) }
             ) {
                 AlbumArt(album, Modifier.fillMaxWidth().aspectRatio(1f))
@@ -210,7 +209,6 @@ fun ArtistGrid(
         items(groups, key = { it.name }) { g ->
             Column(
                 modifier = Modifier
-                    .animateItemPlacement()
                     .clickable { onClick(g) }
             ) {
                 AlbumArt(g.albums.first(), Modifier.fillMaxWidth().aspectRatio(1f))
