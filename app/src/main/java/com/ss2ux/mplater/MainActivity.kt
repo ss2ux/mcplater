@@ -4,6 +4,7 @@ import android.Manifest
 import android.content.ComponentName
 import android.content.ContentUris
 import android.content.Context
+import android.content.Intent
 import android.content.pm.PackageManager
 import android.graphics.Bitmap
 import android.net.Uri
@@ -68,6 +69,7 @@ import androidx.media3.common.Player
 import androidx.media3.session.MediaController
 import androidx.media3.session.SessionToken
 import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.delay
 import kotlinx.coroutines.withContext
 
 data class Track(
@@ -76,7 +78,8 @@ data class Track(
     val title: String,
     val artist: String,
     val trackNo: Int,
-    val durationMs: Long
+    val durationMs: Long,
+    val displayName: String   // 파일 이름 (예: 곡.mp3) - 자막 파일 찾기에 사용
 )
 
 data class Album(
@@ -100,7 +103,8 @@ fun queryAlbums(context: Context, folder: String): List<Album> {
         MediaStore.Audio.Media.ARTIST,
         MediaStore.Audio.Media.TRACK,
         MediaStore.Audio.Media.DURATION,
-        MediaStore.Audio.Media.RELATIVE_PATH
+        MediaStore.Audio.Media.RELATIVE_PATH,
+        MediaStore.Audio.Media.DISPLAY_NAME
     )
     val selection = "${MediaStore.Audio.Media.RELATIVE_PATH} LIKE ?"
     val args = arrayOf("$folder%")
@@ -112,6 +116,7 @@ fun queryAlbums(context: Context, folder: String): List<Album> {
         val iTrack = c.getColumnIndexOrThrow(MediaStore.Audio.Media.TRACK)
         val iDur = c.getColumnIndexOrThrow(MediaStore.Audio.Media.DURATION)
         val iPath = c.getColumnIndexOrThrow(MediaStore.Audio.Media.RELATIVE_PATH)
+        val iName = c.getColumnIndexOrThrow(MediaStore.Audio.Media.DISPLAY_NAME)
         while (c.moveToNext()) {
             val id = c.getLong(iId)
             val path = c.getString(iPath) ?: continue
@@ -122,7 +127,8 @@ fun queryAlbums(context: Context, folder: String): List<Album> {
                 title = c.getString(iTitle) ?: "(제목 없음)",
                 artist = artist,
                 trackNo = c.getInt(iTrack),
-                durationMs = c.getLong(iDur)
+                durationMs = c.getLong(iDur),
+                displayName = c.getString(iName) ?: ""
             )
             groups.getOrPut(path) { mutableListOf() }.add(track)
         }
@@ -184,6 +190,7 @@ fun AppScreen(resumeTick: Int) {
     val context = LocalContext.current
     val prefs = remember { context.getSharedPreferences("prefs", Context.MODE_PRIVATE) }
     var folder by remember { mutableStateOf(prefs.getString("folder", null)) }
+    var treeUri by remember { mutableStateOf(prefs.getString("treeUri", null)) }
     var albums by remember { mutableStateOf<List<Album>>(emptyList()) }
     var selectedPath by remember { mutableStateOf<String?>(null) }
     var permTick by remember { mutableStateOf(0) }
@@ -194,6 +201,11 @@ fun AppScreen(resumeTick: Int) {
     var nowArtist by remember { mutableStateOf("") }
     var nowId by remember { mutableStateOf<String?>(null) }
     var isPlaying by remember { mutableStateOf(false) }
+
+    // ---- 자막 상태 (3-1: 확인용) ----
+    var subtitle by remember { mutableStateOf<SubtitleResult?>(null) }
+    var subtitleStatus by remember { mutableStateOf("") }
+    var positionMs by remember { mutableStateOf(0L) }
 
     DisposableEffect(Unit) {
         val listener = object : Player.Listener {
@@ -277,9 +289,21 @@ fun AppScreen(resumeTick: Int) {
             if (volume != "primary") {
                 Toast.makeText(context, "내부 저장소의 폴더만 지원합니다", Toast.LENGTH_LONG).show()
             } else {
+                // 자막 파일을 읽을 수 있도록 폴더 접근 권한을 영구 저장
+                try {
+                    context.contentResolver.takePersistableUriPermission(
+                        uri, Intent.FLAG_GRANT_READ_URI_PERMISSION
+                    )
+                } catch (e: Exception) {
+                    Toast.makeText(context, "폴더 권한 저장 실패: ${e.message}", Toast.LENGTH_LONG).show()
+                }
                 val rel = if (path.isEmpty()) "" else path.trimEnd('/') + "/"
-                prefs.edit().putString("folder", rel).apply()
+                prefs.edit()
+                    .putString("folder", rel)
+                    .putString("treeUri", uri.toString())
+                    .apply()
                 folder = rel
+                treeUri = uri.toString()
                 selectedPath = null
             }
         }
@@ -294,6 +318,51 @@ fun AppScreen(resumeTick: Int) {
             return@LaunchedEffect
         }
         albums = withContext(Dispatchers.IO) { queryAlbums(context, f) }
+    }
+
+    // ---- 현재 곡이 바뀌면 자막 파일 찾아서 읽기 ----
+    val albumsReady = albums.isNotEmpty()
+    LaunchedEffect(nowId, treeUri, albumsReady) {
+        subtitle = null
+        positionMs = 0L
+        val id = nowId
+        if (id == null) {
+            subtitleStatus = ""
+            return@LaunchedEffect
+        }
+        val album = albums.firstOrNull { a -> a.tracks.any { it.id.toString() == id } }
+        val track = album?.tracks?.firstOrNull { it.id.toString() == id }
+        if (album == null || track == null) {
+            subtitleStatus = "곡 정보를 찾는 중..."
+            return@LaunchedEffect
+        }
+        val tu = treeUri
+        if (tu == null) {
+            subtitleStatus = "자막을 읽으려면 [폴더 선택]을 한 번 다시 해 주세요"
+            return@LaunchedEffect
+        }
+        subtitleStatus = "자막 찾는 중..."
+        val r = withContext(Dispatchers.IO) {
+            loadSubtitle(context, Uri.parse(tu), album.path, track.displayName)
+        }
+        subtitle = r
+        subtitleStatus = when {
+            r.error != null -> "자막 읽기 오류: ${r.error}"
+            r.fileName == null -> "자막 없음 (${track.displayName})"
+            r.cues.isEmpty() -> "자막 파일 ${r.fileName} 은 찾았지만 0줄 (형식 확인 필요)"
+            else -> "자막 O: ${r.fileName} · ${r.cues.size}줄"
+        }
+    }
+
+    // ---- 재생 위치 읽기 (200ms마다) ----
+    LaunchedEffect(subtitle, controller) {
+        val c = controller ?: return@LaunchedEffect
+        val cues = subtitle?.cues
+        if (cues.isNullOrEmpty()) return@LaunchedEffect
+        while (true) {
+            positionMs = c.currentPosition
+            delay(200)
+        }
     }
 
     val selected = albums.firstOrNull { it.path == selectedPath }
@@ -371,6 +440,36 @@ fun AppScreen(resumeTick: Int) {
                             color = if (isCurrent) Color(0xFF1565C0) else Color.Unspecified
                         )
                         Text(formatTime(t.durationMs), color = Color.Gray, fontSize = 12.sp)
+                    }
+                }
+            }
+        }
+
+        // ---- 자막 확인용 임시 패널 (3-2에서 재생 화면으로 대체) ----
+        if (nowTitle != null) {
+            val cues = subtitle?.cues ?: emptyList()
+            val idx = if (cues.isEmpty()) -1 else findCueIndex(cues, positionMs)
+            Surface(
+                shape = RoundedCornerShape(16.dp),
+                color = Color(0xFFF5F5F5),
+                modifier = Modifier.fillMaxWidth().padding(top = 8.dp)
+            ) {
+                Column(modifier = Modifier.padding(12.dp)) {
+                    Text(subtitleStatus, fontSize = 11.sp, color = Color.Gray)
+                    if (idx >= 0) {
+                        for (i in (idx - 1)..(idx + 2)) {
+                            val cue = cues.getOrNull(i) ?: continue
+                            Text(
+                                cue.text,
+                                fontSize = if (i == idx) 16.sp else 13.sp,
+                                fontWeight = if (i == idx) FontWeight.Bold else FontWeight.Normal,
+                                color = if (i == idx) Color(0xFF1565C0) else Color.Gray,
+                                maxLines = 2, overflow = TextOverflow.Ellipsis,
+                                modifier = Modifier.padding(top = 4.dp)
+                            )
+                        }
+                    } else if (cues.isNotEmpty()) {
+                        Text("(첫 자막 전)", fontSize = 13.sp, color = Color.Gray)
                     }
                 }
             }
