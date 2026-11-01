@@ -537,7 +537,8 @@ fun AppScreen(resumeTick: Int, themeIdx: Int, onTheme: (Int) -> Unit) {
                             subtitle = { it.artist },
                             onClick = { selectedPath = it.path },
                             modifier = Modifier.weight(1f).fillMaxWidth(),
-                            state = albumGridState
+                            state = albumGridState,
+                            showIndex = AlbumSort.values()[albumSortIdx] == AlbumSort.NAME
                         )
                     }
                     // 4) 아티스트 / 장르 탭 - 한 묶음의 앨범 목록
@@ -580,7 +581,8 @@ fun AppScreen(resumeTick: Int, themeIdx: Int, onTheme: (Int) -> Unit) {
                             onClick = { selectedArtist = it.name },
                             coverPrefix = if (isArtistTab) "artist" else "genre",
                             modifier = Modifier.weight(1f).fillMaxWidth(),
-                            state = if (isArtistTab) artistGridState else genreGridState
+                            state = if (isArtistTab) artistGridState else genreGridState,
+                            showIndex = ArtistSort.values()[idx] == ArtistSort.NAME
                         )
                     }
                     // 6) 좋아요 탭
