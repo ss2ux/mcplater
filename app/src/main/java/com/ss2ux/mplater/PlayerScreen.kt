@@ -174,9 +174,7 @@ fun PlayerScreen(
     }
     val onPrev: () -> Unit = { controller?.seekToPreviousMediaItem() }
     val onNext: () -> Unit = { controller?.seekToNextMediaItem() }
-    val onAddPlaylist: () -> Unit = {
-        Toast.makeText(context, "플레이리스트 추가는 다음 단계에서 연결됩니다", Toast.LENGTH_SHORT).show()
-    }
+        val onAddPlaylist: () -> Unit = onAddToPlaylist
     val onOpenTrackList: () -> Unit = { showTrackList = true }
 
     BackHandler {
