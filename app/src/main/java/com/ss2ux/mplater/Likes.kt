@@ -43,6 +43,7 @@ val LikeColor = Color(0xFFFF5C7A)
  * 곡 키 = 폴더경로 + 파일이름, 앨범 키 = 폴더경로 (MediaStore _ID는 재스캔 시 바뀔 수 있어 쓰지 않음)
  */
 class LikeStore(context: Context) {
+    private val appCtx = context.applicationContext
     private val dao = AppDb.get(context).likeDao()
     private val scope = CoroutineScope(SupervisorJob() + Dispatchers.IO)
 
@@ -59,7 +60,7 @@ class LikeStore(context: Context) {
                 trackKeys = trackKeys + t
                 albumKeys = albumKeys + a
             } catch (e: Exception) {
-                // DB를 못 읽으면 빈 상태로 시작
+                logStoreError(appCtx, "like1", e)
             }
         }
     }
@@ -78,6 +79,7 @@ class LikeStore(context: Context) {
             try {
                 if (adding) dao.insertTrack(LikedTrackEntity(k)) else dao.deleteTrack(k)
             } catch (e: Exception) {
+                logStoreError(appCtx, "like2", e)
             }
         }
     }
@@ -90,6 +92,7 @@ class LikeStore(context: Context) {
             try {
                 if (adding) dao.insertAlbum(LikedAlbumEntity(k)) else dao.deleteAlbum(k)
             } catch (e: Exception) {
+                logStoreError(appCtx, "like3", e)
             }
         }
     }

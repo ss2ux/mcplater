@@ -110,6 +110,7 @@ fun resolvePlaylist(albums: List<Album>, items: List<PlaylistItemEntity>): Resol
  * 곡 키 = 폴더경로 + 파일이름, 앨범 키 = 폴더경로 (좋아요와 같은 방식)
  */
 class PlaylistStore(context: Context) {
+    private val appCtx = context.applicationContext
     private val dao = PlaylistDb.get(context).dao()
     private val scope = CoroutineScope(SupervisorJob() + Dispatchers.IO)
 
@@ -126,7 +127,7 @@ class PlaylistStore(context: Context) {
                 playlists = (p + playlists).distinctBy { it.id }
                 items = (i + items).distinctBy { Triple(it.playlistId, it.kind, it.itemKey) }
             } catch (e: Exception) {
-                // DB를 못 읽으면 빈 상태로 시작
+                logStoreError(appCtx, "playlist1", e)
             }
         }
     }
@@ -144,6 +145,7 @@ class PlaylistStore(context: Context) {
             try {
                 dao.insertPlaylist(e)
             } catch (ex: Exception) {
+                logStoreError(appCtx, "playlist2", ex)
             }
         }
         return id
@@ -157,6 +159,7 @@ class PlaylistStore(context: Context) {
             try {
                 dao.rename(id, n)
             } catch (ex: Exception) {
+                logStoreError(appCtx, "playlist3", ex)
             }
         }
     }
@@ -169,6 +172,7 @@ class PlaylistStore(context: Context) {
                 dao.deleteItemsOf(id)
                 dao.deletePlaylist(id)
             } catch (ex: Exception) {
+                logStoreError(appCtx, "playlist4", ex)
             }
         }
     }
@@ -188,6 +192,7 @@ class PlaylistStore(context: Context) {
             try {
                 dao.insertItem(e)
             } catch (ex: Exception) {
+                logStoreError(appCtx, "playlist5", ex)
             }
         }
         return true
@@ -199,6 +204,7 @@ class PlaylistStore(context: Context) {
             try {
                 dao.deleteItem(item.playlistId, item.kind, item.itemKey)
             } catch (ex: Exception) {
+                logStoreError(appCtx, "playlist6", ex)
             }
         }
     }
