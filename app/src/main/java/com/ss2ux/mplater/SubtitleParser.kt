@@ -52,8 +52,8 @@ fun parseSubtitle(fileName: String, rawText: String): List<Cue> {
     }
 }
 
-private val lrcTimeRegex = Regex("""\[(\d{1,3}):(\d{1,2})(?:[.:](\d{1,3}))?]""")
-private val lrcOffsetRegex = Regex("""^\[offset:\s*(-?\d+)\s*]""", RegexOption.IGNORE_CASE)
+private val lrcTimeRegex = Regex("""\[(\d{1,3}):(\d{1,2})(?:[.:](\d{1,3}))?\]""")
+private val lrcOffsetRegex = Regex("""^\[offset:\s*(-?\d+)\s*\]""", RegexOption.IGNORE_CASE)
 private val lrcWordTagRegex = Regex("""<\d+:\d+(?:[.:]\d+)?>""")
 
 private fun parseLrc(text: String): List<Cue> {
@@ -91,7 +91,7 @@ private fun parseLrc(text: String): List<Cue> {
 
 private val blockSplitRegex = Regex("""\n[ \t]*\n""")
 private val tagRegex = Regex("""<[^>]+>""")
-private val assTagRegex = Regex("""\{\\[^}]*}""")
+private val assTagRegex = Regex("""\{\\[^}]*\}""")
 
 private fun parseSrtVtt(text: String): List<Cue> {
     val cues = ArrayList<Cue>()
@@ -196,7 +196,7 @@ fun loadSubtitle(
             ?: return SubtitleResult(foundKey, emptyList(), "파일을 열 수 없음")
         val cues = parseSubtitle(foundKey, decodeSubtitle(bytes))
         SubtitleResult(foundKey, cues)
-    } catch (e: Exception) {
+    } catch (e: Throwable) {
         SubtitleResult(null, emptyList(), e.message ?: e.toString())
     }
 }
