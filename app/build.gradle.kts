@@ -11,7 +11,7 @@ val sharedKeyFile = layout.buildDirectory.file("shared-debug.keystore").get().as
 if (sharedKeyText.exists()) {
     sharedKeyFile.parentFile.mkdirs()
     sharedKeyFile.writeBytes(
-        java.util.Base64.getMimeDecoder().decode(sharedKeyText.readText().trim())
+   Base64.getMimeDecoder().decode(sharedKeyText.readText().trim())
     )
 }
 
