@@ -35,7 +35,7 @@ fun saveTabOrder(prefs: SharedPreferences, order: List<Int>) {
     prefs.edit().putString("tabOrder", order.joinToString(",")).apply()
 }
 
-/** 폴더(앨범) 단위 검색: 폴더 이름 / 아티스트 / 앨범 아티스트(장르) 태그에 검색어가 들어 있으면 포함 */
+/** 폴더(앨범) 단위 검색: 폴더 이름 / 아티스트 / 앨범 아티스트(장르) 태그 / 곡 제목에 검색어가 들어 있으면 포함 */
 fun searchAlbums(albums: List<Album>, query: String): List<Album> {
     val k = query.trim().lowercase()
     if (k.isEmpty()) return emptyList()
@@ -43,8 +43,22 @@ fun searchAlbums(albums: List<Album>, query: String): List<Album> {
         a.name.lowercase().contains(k) ||
             a.artist.lowercase().contains(k) ||
             a.albumArtist.lowercase().contains(k) ||
-            a.artists.any { it.lowercase().contains(k) }
-    }.sortedBy { it.name.lowercase() }
+            a.artists.any { it.lowercase().contains(k) } ||
+            a.tracks.any { it.title.lowercase().contains(k) }
+    }.sortedWith(nameComparator<Album> { it.name })
+}
+
+/** 검색 결과 카드의 보조 문구: 곡 제목으로만 걸린 앨범은 "♪ 곡 제목"을 보여 주고, 나머지는 아티스트 */
+fun searchSubtitle(a: Album, query: String): String {
+    val k = query.trim().lowercase()
+    if (k.isEmpty()) return a.artist
+    val byAlbum = a.name.lowercase().contains(k) ||
+        a.artist.lowercase().contains(k) ||
+        a.albumArtist.lowercase().contains(k) ||
+        a.artists.any { it.lowercase().contains(k) }
+    if (byAlbum) return a.artist
+    val t = a.tracks.firstOrNull { it.title.lowercase().contains(k) } ?: return a.artist
+    return "♪ " + t.title
 }
 
 /** 검색 입력줄 (열리면 바로 입력할 수 있게 포커스) */
@@ -70,7 +84,7 @@ fun SearchBar(
             value = query,
             onValueChange = onChange,
             singleLine = true,
-            placeholder = { Text("폴더, 아티스트, 장르 검색", fontSize = 13.sp) },
+            placeholder = { Text("폴더, 아티스트, 장르, 곡 제목 검색", fontSize = 13.sp) },
             modifier = Modifier.weight(1f).focusRequester(focus)
         )
         TextButton(onClick = onClose) { Text("닫기") }
