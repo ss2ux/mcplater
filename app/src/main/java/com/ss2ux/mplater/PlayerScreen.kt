@@ -19,8 +19,10 @@ import androidx.compose.animation.fadeOut
 import androidx.compose.animation.slideInVertically
 import androidx.compose.animation.slideOutVertically
 import androidx.compose.animation.togetherWith
+import androidx.compose.foundation.ExperimentalFoundationApi
 import androidx.compose.foundation.Image
 import androidx.compose.foundation.background
+import androidx.compose.foundation.basicMarquee
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.interaction.DragInteraction
 import androidx.compose.foundation.layout.Arrangement
@@ -28,6 +30,7 @@ import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
+import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.aspectRatio
 import androidx.compose.foundation.layout.fillMaxHeight
 import androidx.compose.foundation.layout.fillMaxSize
@@ -103,7 +106,7 @@ private val PWhite = Color.White
 private val PDim = Color(0x99FFFFFF)          // 비활성 아이콘/보조 글씨
 private val LyricOtherColor = Color(0xFF9A9A9A)
 
-@OptIn(ExperimentalAnimationApi::class)
+@OptIn(ExperimentalAnimationApi::class, ExperimentalFoundationApi::class)
 @Composable
 fun PlayerScreen(
     controller: MediaController?,
@@ -215,7 +218,8 @@ fun PlayerScreen(
                             Column(modifier = Modifier.weight(1f)) {
                                 Text(
                                     title, fontSize = 15.sp, fontWeight = FontWeight.Bold,
-                                    color = PWhite, maxLines = 1, overflow = TextOverflow.Ellipsis
+                                    color = PWhite, maxLines = 1, softWrap = false,
+                                    modifier = Modifier.basicMarquee(iterations = Int.MAX_VALUE, delayMillis = 1500, velocity = 40.dp)
                                 )
                                 Text(
                                     artist, fontSize = 11.sp, color = PDim,
@@ -235,8 +239,7 @@ fun PlayerScreen(
                         }
                         LandscapeControls(
                             controller, isPlaying, positionMs, durationMs,
-                            liked,
-                            onOpenTrackList, onToggleLike, onAddPlaylist,
+                            onOpenTrackList,
                             onPrev, onBack5, onPlayPause, onForward5, onNext, onScrub
                         )
                     }
@@ -273,12 +276,14 @@ fun PlayerScreen(
                             ) {
                                 Text(
                                     title, fontSize = 16.sp, fontWeight = FontWeight.Bold,
-                                    color = PWhite, maxLines = 1, overflow = TextOverflow.Ellipsis
+                                    color = PWhite, maxLines = 1, softWrap = false,
+                                    textAlign = TextAlign.Center,
+                                    modifier = Modifier.fillMaxWidth().basicMarquee(
+                                        iterations = Int.MAX_VALUE, delayMillis = 1500, velocity = 40.dp
+                                    )
                                 )
-                                Text(
-                                    artist, fontSize = 12.sp, color = PDim,
-                                    maxLines = 1, overflow = TextOverflow.Ellipsis
-                                )
+                                // 작가란은 없애고 같은 높이의 빈 공간만 둠
+                                Spacer(Modifier.height(18.dp))
                                 LyricsList(cues, idx, active, onSeek, Modifier.weight(1f).fillMaxWidth())
                             }
                         } else {
@@ -295,16 +300,14 @@ fun PlayerScreen(
                                 )
                                 Text(
                                     title, fontSize = 20.sp, fontWeight = FontWeight.Bold,
-                                    color = PWhite, maxLines = 1, overflow = TextOverflow.Ellipsis,
+                                    color = PWhite, maxLines = 1, softWrap = false,
                                     textAlign = TextAlign.Center,
-                                    modifier = Modifier.fillMaxWidth().padding(top = 16.dp)
+                                    modifier = Modifier.fillMaxWidth().padding(top = 16.dp).basicMarquee(
+                                        iterations = Int.MAX_VALUE, delayMillis = 1500, velocity = 40.dp
+                                    )
                                 )
-                                Text(
-                                    artist, fontSize = 14.sp, color = PDim,
-                                    maxLines = 1, overflow = TextOverflow.Ellipsis,
-                                    textAlign = TextAlign.Center,
-                                    modifier = Modifier.fillMaxWidth()
-                                )
+                                // 작가란은 없애고 같은 높이의 빈 공간만 둠
+                                Spacer(Modifier.height(20.dp))
                                 MiniLyrics(
                                     cues, idx, active, subtitleStatus,
                                     Modifier.weight(1f).fillMaxWidth()
@@ -537,7 +540,7 @@ private fun PortraitControls(
             Text(formatTime(durationMs), fontSize = 12.sp, color = PDim)
         }
         Row(
-            modifier = Modifier.fillMaxWidth().padding(top = 8.dp, start = 4.dp, end = 4.dp),
+            modifier = Modifier.fillMaxWidth().padding(top = 0.dp, start = 4.dp, end = 4.dp),
             horizontalArrangement = Arrangement.SpaceBetween,
             verticalAlignment = Alignment.CenterVertically
         ) {
@@ -547,21 +550,18 @@ private fun PortraitControls(
             SkipFiveButton(forward = true, onClick = onForward5)
             PlayerIcon(Icons.Filled.SkipNext, "다음", size = 36.dp, onClick = onNext)
         }
-        VolumeBar(modifier = Modifier.padding(top = 12.dp, start = 12.dp, end = 12.dp))
+        VolumeBar(modifier = Modifier.padding(top = 4.dp, start = 12.dp, end = 12.dp))
     }
 }
 
-/** 가로 화면: 높이를 최소로 (재생 바 한 줄 + 아이콘 한 줄) */
+/** 가로 화면: 높이를 최소로 (재생 바 한 줄 + 아이콘 한 줄, 볼륨/좋아요/플레이리스트 추가는 없음) */
 @Composable
 private fun LandscapeControls(
     controller: MediaController?,
     isPlaying: Boolean,
     positionMs: Long,
     durationMs: Long,
-    liked: Boolean,
     onTrackList: () -> Unit,
-    onLike: () -> Unit,
-    onAdd: () -> Unit,
     onPrev: () -> Unit,
     onBack5: () -> Unit,
     onPlayPause: () -> Unit,
@@ -597,15 +597,12 @@ private fun LandscapeControls(
             verticalAlignment = Alignment.CenterVertically
         ) {
             PlayerIcon(Icons.Filled.QueueMusic, "트랙리스트", size = 22.dp, onClick = onTrackList)
-            HeartIcon(liked, size = 22.dp, onClick = onLike)
-            PlayerIcon(Icons.Filled.Add, "플레이리스트에 추가", size = 22.dp, onClick = onAdd)
             PlayerIcon(Icons.Filled.SkipPrevious, "이전", size = 28.dp, onClick = onPrev)
             SkipFiveButton(forward = false, size = 28.dp, onClick = onBack5)
             PlayPauseButton(isPlaying, 46.dp, onPlayPause)
             SkipFiveButton(forward = true, size = 28.dp, onClick = onForward5)
             PlayerIcon(Icons.Filled.SkipNext, "다음", size = 28.dp, onClick = onNext)
         }
-        VolumeBar(modifier = Modifier.height(32.dp).padding(horizontal = 8.dp), iconSize = 20.dp)
     }
 }
 
