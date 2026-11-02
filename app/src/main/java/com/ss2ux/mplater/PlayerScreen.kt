@@ -268,6 +268,16 @@ fun PlayerScreen(
         val onAddPlaylist: () -> Unit = onAddToPlaylist
     val onOpenTrackList: () -> Unit = { showTrackList = true }
 
+    // 가로 화면에서 쓰는 쓸어내리기 modifier (앨범아트, 제목/자막 영역에 붙임. 재생 바/컨트롤은 제외)
+    val dismissModifier = Modifier
+        .nestedScroll(dismissNested)
+        .draggable(
+            state = dragState,
+            orientation = Orientation.Vertical,
+            onDragStarted = { settleJob[0]?.cancel() },
+            onDragStopped = { v -> settle(v) }
+        )
+
     BackHandler {
         if (fullLyrics && !landscape) fullLyrics = false else onClose()
     }
@@ -295,32 +305,38 @@ fun PlayerScreen(
             if (landscape) {
                 // ---- 가로: 왼쪽 큰 앨범아트 / 오른쪽 자막 + 컨트롤 ----
                 Row(modifier = Modifier.fillMaxSize().padding(horizontal = 16.dp, vertical = 8.dp)) {
-                    BigArt(cover, track?.title, Modifier.fillMaxHeight().aspectRatio(1f))
+                    BigArt(
+                        cover, track?.title,
+                        Modifier.fillMaxHeight().aspectRatio(1f).then(dismissModifier)
+                    )
                     Column(
                         modifier = Modifier.weight(1f).fillMaxHeight().padding(start = 16.dp)
                     ) {
-                        Row(verticalAlignment = Alignment.CenterVertically) {
-                            PlayerIcon(Icons.Filled.KeyboardArrowDown, "닫기", size = 28.dp, onClick = onClose)
-                            Column(modifier = Modifier.weight(1f)) {
-                                Text(
-                                    title, fontSize = 15.sp, fontWeight = FontWeight.Bold,
-                                    color = PWhite, maxLines = 1, softWrap = false,
-                                    modifier = Modifier.basicMarquee(iterations = Int.MAX_VALUE, delayMillis = 1500, velocity = 40.dp)
-                                )
-                                Text(
-                                    artist, fontSize = 11.sp, color = PDim,
-                                    maxLines = 1, overflow = TextOverflow.Ellipsis
-                                )
+                        // 제목 + 자막 영역: 아래로 쓸어내리면 재생 화면이 닫힘
+                        Column(modifier = Modifier.weight(1f).fillMaxWidth().then(dismissModifier)) {
+                            Row(verticalAlignment = Alignment.CenterVertically) {
+                                PlayerIcon(Icons.Filled.KeyboardArrowDown, "닫기", size = 28.dp, onClick = onClose)
+                                Column(modifier = Modifier.weight(1f)) {
+                                    Text(
+                                        title, fontSize = 15.sp, fontWeight = FontWeight.Bold,
+                                        color = PWhite, maxLines = 1, softWrap = false,
+                                        modifier = Modifier.basicMarquee(iterations = Int.MAX_VALUE, delayMillis = 1500, velocity = 40.dp)
+                                    )
+                                    Text(
+                                        artist, fontSize = 11.sp, color = PDim,
+                                        maxLines = 1, overflow = TextOverflow.Ellipsis
+                                    )
+                                }
                             }
-                        }
-                        if (cues.isNotEmpty()) {
-                            LyricsList(cues, idx, active, onSeek, Modifier.weight(1f).fillMaxWidth())
-                        } else {
-                            Box(
-                                modifier = Modifier.weight(1f).fillMaxWidth(),
-                                contentAlignment = Alignment.Center
-                            ) {
-                                Text(subtitleStatus, fontSize = 13.sp, color = PDim)
+                            if (cues.isNotEmpty()) {
+                                LyricsList(cues, idx, active, onSeek, Modifier.weight(1f).fillMaxWidth())
+                            } else {
+                                Box(
+                                    modifier = Modifier.weight(1f).fillMaxWidth(),
+                                    contentAlignment = Alignment.Center
+                                ) {
+                                    Text(subtitleStatus, fontSize = 13.sp, color = PDim)
+                                }
                             }
                         }
                         LandscapeControls(
