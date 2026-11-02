@@ -209,14 +209,16 @@ fun AlbumGrid(
             val i = firstIdx[l]
             if (i != null) scope.launch { state.scrollToItem(i) }
         },
-        modifier = modifier
+        modifier = modifier,
+        listState = state,
+        labelAt = { i -> if (showIndex) albums.getOrNull(i)?.let { indexLabel(it.name) } ?: "" else "" }
     ) {
         LazyVerticalGrid(
             state = state,
             columns = GridCells.Adaptive(150.dp),
             horizontalArrangement = Arrangement.spacedBy(12.dp),
             verticalArrangement = Arrangement.spacedBy(16.dp),
-            contentPadding = PaddingValues(end = if (firstIdx.size >= 4) 14.dp else 0.dp),
+            contentPadding = PaddingValues(end = 14.dp),
             modifier = Modifier.fillMaxSize().graphicsLayer { alpha = fade.value }
         ) {
             items(albums, key = { it.path }) { album ->
@@ -266,14 +268,16 @@ fun ArtistGrid(
             val i = firstIdx[l]
             if (i != null) scope.launch { state.scrollToItem(i) }
         },
-        modifier = modifier
+        modifier = modifier,
+        listState = state,
+        labelAt = { i -> if (showIndex) groups.getOrNull(i)?.let { indexLabel(it.name) } ?: "" else "" }
     ) {
         LazyVerticalGrid(
             state = state,
             columns = GridCells.Adaptive(150.dp),
             horizontalArrangement = Arrangement.spacedBy(12.dp),
             verticalArrangement = Arrangement.spacedBy(16.dp),
-            contentPadding = PaddingValues(end = if (firstIdx.size >= 4) 14.dp else 0.dp),
+            contentPadding = PaddingValues(end = 14.dp),
             modifier = Modifier.fillMaxSize().graphicsLayer { alpha = fade.value }
         ) {
             items(groups, key = { it.name }) { g ->
