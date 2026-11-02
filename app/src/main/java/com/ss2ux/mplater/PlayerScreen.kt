@@ -1,6 +1,8 @@
 package com.ss2ux.mplater
 
+import android.content.Context
 import android.content.res.Configuration
+import android.media.AudioManager
 import android.graphics.Bitmap
 import android.os.SystemClock
 import android.util.Size
@@ -46,9 +48,9 @@ import androidx.compose.material.icons.filled.KeyboardArrowDown
 import androidx.compose.material.icons.filled.Pause
 import androidx.compose.material.icons.filled.PlayArrow
 import androidx.compose.material.icons.filled.QueueMusic
-import androidx.compose.material.icons.filled.Repeat
-import androidx.compose.material.icons.filled.RepeatOne
-import androidx.compose.material.icons.filled.Shuffle
+import androidx.compose.material.icons.filled.Replay
+import androidx.compose.material.icons.filled.VolumeDown
+import androidx.compose.material.icons.filled.VolumeUp
 import androidx.compose.material.icons.filled.SkipNext
 import androidx.compose.material.icons.filled.SkipPrevious
 import androidx.compose.material3.ExperimentalMaterial3Api
@@ -71,6 +73,7 @@ import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
+import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.asImageBitmap
@@ -88,6 +91,7 @@ import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import androidx.core.graphics.ColorUtils
 import androidx.media3.common.Player
+import kotlin.math.roundToInt
 import androidx.media3.session.MediaController
 import androidx.palette.graphics.Palette
 import kotlinx.coroutines.Dispatchers
@@ -122,17 +126,13 @@ fun PlayerScreen(
     var showTrackList by rememberSaveable { mutableStateOf(false) }
     var positionMs by remember { mutableStateOf(0L) }
     var durationMs by remember { mutableStateOf(track?.durationMs ?: 0L) }
-    var shuffleOn by remember { mutableStateOf(false) }
-    var repeatMode by remember { mutableStateOf(Player.REPEAT_MODE_OFF) }
 
-    // 재생 위치 / 셔플 / 반복 상태를 200ms마다 읽기 (이 화면이 열려 있을 때만)
+    // 재생 위치를 200ms마다 읽기 (이 화면이 열려 있을 때만)
     LaunchedEffect(controller, track?.id) {
         val c = controller ?: return@LaunchedEffect
         while (true) {
             positionMs = c.currentPosition
             durationMs = if (c.duration > 0) c.duration else (track?.durationMs ?: 0L)
-            shuffleOn = c.shuffleModeEnabled
-            repeatMode = c.repeatMode
             delay(200)
         }
     }
@@ -155,20 +155,6 @@ fun PlayerScreen(
     )
 
     // ---- 버튼 동작 ----
-    val onToggleShuffle: () -> Unit = {
-        val c = controller
-        if (c != null) c.shuffleModeEnabled = !c.shuffleModeEnabled
-    }
-    val onCycleRepeat: () -> Unit = {
-        val c = controller
-        if (c != null) {
-            c.repeatMode = when (c.repeatMode) {
-                Player.REPEAT_MODE_OFF -> Player.REPEAT_MODE_ALL
-                Player.REPEAT_MODE_ALL -> Player.REPEAT_MODE_ONE
-                else -> Player.REPEAT_MODE_OFF
-            }
-        }
-    }
     val onPlayPause: () -> Unit = {
         val c = controller
         if (c != null) {
@@ -177,6 +163,18 @@ fun PlayerScreen(
     }
     val onPrev: () -> Unit = { controller?.seekToPreviousMediaItem() }
     val onNext: () -> Unit = { controller?.seekToNextMediaItem() }
+    val onBack5: () -> Unit = {
+        val c = controller
+        if (c != null) c.seekTo((c.currentPosition - 5000L).coerceAtLeast(0L))
+    }
+    val onForward5: () -> Unit = {
+        val c = controller
+        if (c != null) {
+            val target = c.currentPosition + 5000L
+            val d = c.duration
+            c.seekTo(if (d > 0) target.coerceAtMost(d) else target)
+        }
+    }
         val onAddPlaylist: () -> Unit = onAddToPlaylist
     val onOpenTrackList: () -> Unit = { showTrackList = true }
 
@@ -230,9 +228,9 @@ fun PlayerScreen(
                         }
                         LandscapeControls(
                             controller, isPlaying, positionMs, durationMs,
-                            shuffleOn, repeatMode, liked,
+                            liked,
                             onOpenTrackList, onToggleLike, onAddPlaylist,
-                            onToggleShuffle, onPrev, onPlayPause, onNext, onCycleRepeat
+                            onPrev, onBack5, onPlayPause, onForward5, onNext
                         )
                     }
                 }
@@ -310,9 +308,9 @@ fun PlayerScreen(
 
                     PortraitControls(
                         controller, isPlaying, positionMs, durationMs,
-                        shuffleOn, repeatMode, liked,
+                        liked,
                         onOpenTrackList, onToggleLike, onAddPlaylist,
-                        onToggleShuffle, onPrev, onPlayPause, onNext, onCycleRepeat
+                        onPrev, onBack5, onPlayPause, onForward5, onNext
                     )
                 }
             }
@@ -420,8 +418,67 @@ private fun PlayerSlider(
     )
 }
 
-private fun repeatIcon(mode: Int): ImageVector =
-    if (mode == Player.REPEAT_MODE_ONE) Icons.Filled.RepeatOne else Icons.Filled.Repeat
+/** 5초 이동 버튼: 되감기는 Replay 아이콘, 앞으로 가기는 같은 아이콘을 좌우 반전해서 사용 (숫자 없음) */
+@Composable
+private fun SkipFiveButton(forward: Boolean, size: Dp = 40.dp, onClick: () -> Unit) {
+    IconButton(onClick = onClick, modifier = Modifier.size(48.dp)) {
+        Icon(
+            Icons.Filled.Replay,
+            contentDescription = if (forward) "5초 앞으로" else "5초 뒤로",
+            tint = PWhite,
+            modifier = Modifier
+                .size(size)
+                .graphicsLayer { scaleX = if (forward) -1f else 1f }
+        )
+    }
+}
+
+private val VolumeBlue = Color(0xFF4DA6F0)
+
+/** 맨 아래 볼륨 바: 기기 미디어 볼륨(하드웨어 볼륨 버튼과 같은 값)을 조절 */
+@Composable
+private fun VolumeBar(modifier: Modifier = Modifier, iconSize: Dp = 24.dp) {
+    val context = LocalContext.current
+    val am = remember { context.getSystemService(Context.AUDIO_SERVICE) as AudioManager }
+    val maxVol = remember { am.getStreamMaxVolume(AudioManager.STREAM_MUSIC).coerceAtLeast(1) }
+    var vol by remember { mutableStateOf(am.getStreamVolume(AudioManager.STREAM_MUSIC).toFloat()) }
+    var touching by remember { mutableStateOf(false) }
+
+    // 하드웨어 볼륨 버튼으로 바꾼 값도 따라가기 (끌고 있을 때는 제외)
+    LaunchedEffect(Unit) {
+        while (true) {
+            if (!touching) vol = am.getStreamVolume(AudioManager.STREAM_MUSIC).toFloat()
+            delay(300)
+        }
+    }
+
+    Row(
+        modifier = modifier.fillMaxWidth(),
+        verticalAlignment = Alignment.CenterVertically
+    ) {
+        Icon(Icons.Filled.VolumeDown, "볼륨 작게", tint = PWhite, modifier = Modifier.size(iconSize))
+        Slider(
+            value = vol.coerceIn(0f, maxVol.toFloat()),
+            onValueChange = {
+                touching = true
+                vol = it
+                try {
+                    am.setStreamVolume(AudioManager.STREAM_MUSIC, it.roundToInt(), 0)
+                } catch (e: Exception) {
+                }
+            },
+            onValueChangeFinished = { touching = false },
+            valueRange = 0f..maxVol.toFloat(),
+            colors = SliderDefaults.colors(
+                thumbColor = PWhite,
+                activeTrackColor = VolumeBlue,
+                inactiveTrackColor = Color(0x66FFFFFF)
+            ),
+            modifier = Modifier.weight(1f).padding(horizontal = 8.dp)
+        )
+        Icon(Icons.Filled.VolumeUp, "볼륨 크게", tint = PWhite, modifier = Modifier.size(iconSize))
+    }
+}
 
 /** 세로 화면: 아이콘 줄 -> 재생 바 -> 컨트롤 줄 */
 @Composable
@@ -430,17 +487,15 @@ private fun PortraitControls(
     isPlaying: Boolean,
     positionMs: Long,
     durationMs: Long,
-    shuffleOn: Boolean,
-    repeatMode: Int,
     liked: Boolean,
     onTrackList: () -> Unit,
     onLike: () -> Unit,
     onAdd: () -> Unit,
-    onShuffle: () -> Unit,
     onPrev: () -> Unit,
+    onBack5: () -> Unit,
     onPlayPause: () -> Unit,
-    onNext: () -> Unit,
-    onRepeat: () -> Unit
+    onForward5: () -> Unit,
+    onNext: () -> Unit
 ) {
     var dragging by remember { mutableStateOf<Float?>(null) }
     val max = durationMs.coerceAtLeast(1L).toFloat()
@@ -477,19 +532,13 @@ private fun PortraitControls(
             horizontalArrangement = Arrangement.SpaceBetween,
             verticalAlignment = Alignment.CenterVertically
         ) {
-            PlayerIcon(
-                Icons.Filled.Shuffle, "셔플",
-                tint = if (shuffleOn) PWhite else PDim, onClick = onShuffle
-            )
             PlayerIcon(Icons.Filled.SkipPrevious, "이전", size = 36.dp, onClick = onPrev)
+            SkipFiveButton(forward = false, onClick = onBack5)
             PlayPauseButton(isPlaying, 68.dp, onPlayPause)
+            SkipFiveButton(forward = true, onClick = onForward5)
             PlayerIcon(Icons.Filled.SkipNext, "다음", size = 36.dp, onClick = onNext)
-            PlayerIcon(
-                repeatIcon(repeatMode), "반복",
-                tint = if (repeatMode != Player.REPEAT_MODE_OFF) PWhite else PDim,
-                onClick = onRepeat
-            )
         }
+        VolumeBar(modifier = Modifier.padding(top = 12.dp, start = 12.dp, end = 12.dp))
     }
 }
 
@@ -500,17 +549,15 @@ private fun LandscapeControls(
     isPlaying: Boolean,
     positionMs: Long,
     durationMs: Long,
-    shuffleOn: Boolean,
-    repeatMode: Int,
     liked: Boolean,
     onTrackList: () -> Unit,
     onLike: () -> Unit,
     onAdd: () -> Unit,
-    onShuffle: () -> Unit,
     onPrev: () -> Unit,
+    onBack5: () -> Unit,
     onPlayPause: () -> Unit,
-    onNext: () -> Unit,
-    onRepeat: () -> Unit
+    onForward5: () -> Unit,
+    onNext: () -> Unit
 ) {
     var dragging by remember { mutableStateOf<Float?>(null) }
     val max = durationMs.coerceAtLeast(1L).toFloat()
@@ -541,19 +588,13 @@ private fun LandscapeControls(
             PlayerIcon(Icons.Filled.QueueMusic, "트랙리스트", size = 22.dp, onClick = onTrackList)
             HeartIcon(liked, size = 22.dp, onClick = onLike)
             PlayerIcon(Icons.Filled.Add, "플레이리스트에 추가", size = 22.dp, onClick = onAdd)
-            PlayerIcon(
-                Icons.Filled.Shuffle, "셔플", size = 22.dp,
-                tint = if (shuffleOn) PWhite else PDim, onClick = onShuffle
-            )
             PlayerIcon(Icons.Filled.SkipPrevious, "이전", size = 28.dp, onClick = onPrev)
+            SkipFiveButton(forward = false, size = 28.dp, onClick = onBack5)
             PlayPauseButton(isPlaying, 46.dp, onPlayPause)
+            SkipFiveButton(forward = true, size = 28.dp, onClick = onForward5)
             PlayerIcon(Icons.Filled.SkipNext, "다음", size = 28.dp, onClick = onNext)
-            PlayerIcon(
-                repeatIcon(repeatMode), "반복", size = 22.dp,
-                tint = if (repeatMode != Player.REPEAT_MODE_OFF) PWhite else PDim,
-                onClick = onRepeat
-            )
         }
+        VolumeBar(modifier = Modifier.height(32.dp).padding(horizontal = 8.dp), iconSize = 20.dp)
     }
 }
 
