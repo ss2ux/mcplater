@@ -191,10 +191,10 @@ fun PlayerScreen(
                 .background(
                     Brush.verticalGradient(
                         0f to topColor,
-                        0.20f to androidx.compose.ui.graphics.lerp(topColor, Color.Black, 0.10f),
-                        0.34f to androidx.compose.ui.graphics.lerp(topColor, Color.Black, 0.40f),
-                        0.46f to androidx.compose.ui.graphics.lerp(topColor, Color.Black, 0.80f),
-                        0.54f to Color.Black   // 이 지점(중앙 조금 위)부터 아래는 검정
+                        0.30f to androidx.compose.ui.graphics.lerp(topColor, Color.Black, 0.10f),
+                        0.50f to androidx.compose.ui.graphics.lerp(topColor, Color.Black, 0.40f),
+                        0.68f to androidx.compose.ui.graphics.lerp(topColor, Color.Black, 0.80f),
+                        0.80f to Color.Black   // 화면 높이의 80% 지점부터 아래만 완전한 검정
                     )
                 )
         ) {
@@ -761,8 +761,8 @@ private suspend fun extractThemeColor(bmp: Bitmap): Color? = withContext(Dispatc
         } else {
             val hsl = FloatArray(3)
             ColorUtils.colorToHSL(sw.rgb, hsl)
-            hsl[1] = hsl[1].coerceAtMost(0.65f)
-            hsl[2] = hsl[2].coerceIn(0.14f, 0.30f)
+            hsl[1] = hsl[1].coerceAtMost(0.70f)
+            hsl[2] = hsl[2].coerceIn(0.20f, 0.38f)   // 예전 0.14~0.30: 너무 어두워 검정과 구분이 안 됐음
             Color(ColorUtils.HSLToColor(hsl))
         }
     } catch (e: Throwable) {

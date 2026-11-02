@@ -48,6 +48,12 @@ fun parseSubtitle(fileName: String, rawText: String): List<Cue> {
     val text = rawText.replace("\r\n", "\n").replace('\r', '\n')
     return when (fileName.substringAfterLast('.').lowercase()) {
         "lrc" -> parseLrc(text)
+        // .txt 는 내용을 보고 판단: 시간 정보가 있으면 자막, 없으면(그냥 글) 자막이 아님
+        "txt" -> when {
+            text.contains("-->") -> parseSrtVtt(text)
+            lrcTimeRegex.containsMatchIn(text) -> parseLrc(text)
+            else -> emptyList()
+        }
         else -> parseSrtVtt(text)
     }
 }
@@ -152,9 +158,16 @@ fun findCueIndex(cues: List<Cue>, positionMs: Long): Int {
     return ans
 }
 
+/** 파일 이름 비교용: 한글 자모 분리(NFD) 차이를 없애고(NFC) 소문자로 */
+private fun normName(s: String): String =
+    java.text.Normalizer.normalize(s, java.text.Normalizer.Form.NFC).lowercase()
+
 /**
  * 곡이 있는 폴더(albumPath = MediaStore RELATIVE_PATH, 예: "Music/앨범1/") 한 곳만 읽어
- * "곡.mp3.vtt", "곡.vtt" (srt, lrc 동일)를 찾아 파싱한다. 백그라운드 스레드에서 호출할 것.
+ * 같은 이름의 자막을 찾아 파싱한다. 백그라운드 스레드에서 호출할 것.
+ * 찾는 이름(앞에서부터 우선): 곡.mp3.vtt / 곡.vtt -> srt -> lrc -> txt
+ *   ("곡.mp3"는 곡 파일의 전체 이름이라 mp3, wav, flac, m4a 등 모든 확장자에 똑같이 적용됨)
+ * .txt 는 안에 시간 정보(vtt/srt/lrc 형식)가 있을 때만 자막으로 인정한다.
  */
 fun loadSubtitle(
     context: Context,
@@ -165,7 +178,7 @@ fun loadSubtitle(
     return try {
         val dirDocId = "primary:" + albumPath.trimEnd('/')
         val childrenUri = DocumentsContract.buildChildDocumentsUriUsingTree(treeUri, dirDocId)
-        val files = HashMap<String, String>() // 소문자 파일명 -> documentId
+        val files = HashMap<String, String>() // 정규화한 소문자 파일명 -> documentId
         context.contentResolver.query(
             childrenUri,
             arrayOf(
@@ -177,25 +190,33 @@ fun loadSubtitle(
             while (c.moveToNext()) {
                 val docId = c.getString(0) ?: continue
                 val name = c.getString(1) ?: continue
-                files[name.lowercase()] = docId
+                files[normName(name)] = docId
             }
         }
 
         val base = displayName.substringBeforeLast('.', displayName)
         val candidates = ArrayList<String>()
-        for (ext in listOf("vtt", "srt", "lrc")) {
-            candidates.add("$displayName.$ext")  // 곡.mp3.vtt
-            candidates.add("$base.$ext")         // 곡.vtt
+        for (ext in listOf("vtt", "srt", "lrc", "txt")) {
+            candidates.add(normName("$displayName.$ext"))  // 곡.mp3.vtt, 곡.wav.vtt, 곡.mp3.txt ...
+            candidates.add(normName("$base.$ext"))         // 곡.vtt, 곡.txt ...
         }
-        val foundKey = candidates.map { it.lowercase() }.distinct().firstOrNull { files.containsKey(it) }
-            ?: return SubtitleResult(null, emptyList())
 
-        val docId = files.getValue(foundKey)
-        val fileUri = DocumentsContract.buildDocumentUriUsingTree(treeUri, docId)
-        val bytes = context.contentResolver.openInputStream(fileUri)?.use { it.readBytes() }
-            ?: return SubtitleResult(foundKey, emptyList(), "파일을 열 수 없음")
-        val cues = parseSubtitle(foundKey, decodeSubtitle(bytes))
-        SubtitleResult(foundKey, cues)
+        var fallback: SubtitleResult? = null
+        for (key in candidates.distinct()) {
+            val docId = files[key] ?: continue
+            val isTxt = key.endsWith(".txt")
+            val fileUri = DocumentsContract.buildDocumentUriUsingTree(treeUri, docId)
+            val bytes = context.contentResolver.openInputStream(fileUri)?.use { it.readBytes() }
+            if (bytes == null) {
+                if (!isTxt && fallback == null) fallback = SubtitleResult(key, emptyList(), "파일을 열 수 없음")
+                continue
+            }
+            if (isTxt && bytes.size > 2_000_000) continue   // 너무 큰 txt는 자막이 아닌 것으로 봄
+            val cues = parseSubtitle(key, decodeSubtitle(bytes))
+            if (cues.isNotEmpty()) return SubtitleResult(key, cues)
+            if (!isTxt && fallback == null) fallback = SubtitleResult(key, cues)
+        }
+        fallback ?: SubtitleResult(null, emptyList())
     } catch (e: Throwable) {
         SubtitleResult(null, emptyList(), e.message ?: e.toString())
     }
