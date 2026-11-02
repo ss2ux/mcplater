@@ -165,7 +165,7 @@ private fun normName(s: String): String =
 /**
  * 곡이 있는 폴더(albumPath = MediaStore RELATIVE_PATH, 예: "Music/앨범1/") 한 곳만 읽어
  * 같은 이름의 자막을 찾아 파싱한다. 백그라운드 스레드에서 호출할 것.
- * 찾는 이름(앞에서부터 우선): 곡.mp3.vtt / 곡.vtt -> srt -> lrc -> txt
+ * 찾는 이름(앞에서부터 우선): lrc -> vtt -> srt -> txt (각각 곡.mp3.확장자 / 곡.확장자)
  *   ("곡.mp3"는 곡 파일의 전체 이름이라 mp3, wav, flac, m4a 등 모든 확장자에 똑같이 적용됨)
  * .txt 는 안에 시간 정보(vtt/srt/lrc 형식)가 있을 때만 자막으로 인정한다.
  */
@@ -196,7 +196,7 @@ fun loadSubtitle(
 
         val base = displayName.substringBeforeLast('.', displayName)
         val candidates = ArrayList<String>()
-        for (ext in listOf("vtt", "srt", "lrc", "txt")) {
+        for (ext in listOf("lrc", "vtt", "srt", "txt")) {
             candidates.add(normName("$displayName.$ext"))  // 곡.mp3.vtt, 곡.wav.vtt, 곡.mp3.txt ...
             candidates.add(normName("$base.$ext"))         // 곡.vtt, 곡.txt ...
         }
