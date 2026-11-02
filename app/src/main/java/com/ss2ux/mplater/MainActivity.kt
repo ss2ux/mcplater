@@ -543,7 +543,10 @@ fun AppScreen(resumeTick: Int, themeIdx: Int, onTheme: (Int) -> Unit) {
                         liked = likes.isAlbumLiked(detailAlbum),
                         onToggleLike = { likes.toggleAlbum(detailAlbum) },
                         onAddToPlaylist = { addTarget = AddTarget(detailAlbum, null) },
-                        onPlay = { index -> playAlbum(detailAlbum, index) },
+                        onPlay = { index ->
+                            playAlbum(detailAlbum, index)
+                            showPlayer = true   // 미니 플레이어가 아닌 전체 재생 화면으로
+                        },
                         modifier = Modifier.fillMaxSize()
                     )
                     // 2) 검색 결과 (폴더 = 앨범 단위)
