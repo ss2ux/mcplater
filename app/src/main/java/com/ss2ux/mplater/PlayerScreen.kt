@@ -188,7 +188,15 @@ fun PlayerScreen(
         Box(
             modifier = Modifier
                 .fillMaxSize()
-                .background(Brush.verticalGradient(listOf(topColor, Color.Black)))
+                .background(
+                    Brush.verticalGradient(
+                        0f to topColor,
+                        0.20f to androidx.compose.ui.graphics.lerp(topColor, Color.Black, 0.10f),
+                        0.34f to androidx.compose.ui.graphics.lerp(topColor, Color.Black, 0.40f),
+                        0.46f to androidx.compose.ui.graphics.lerp(topColor, Color.Black, 0.80f),
+                        0.54f to Color.Black   // 이 지점(중앙 조금 위)부터 아래는 검정
+                    )
+                )
         ) {
             if (landscape) {
                 // ---- 가로: 왼쪽 큰 앨범아트 / 오른쪽 자막 + 컨트롤 ----

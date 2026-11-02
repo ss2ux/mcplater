@@ -56,10 +56,22 @@ class CoverStore private constructor(ctx: Context) {
         version++
     }
 
-    /** 고른 대표 앨범이 목록에 있으면 그것, 없으면(안 골랐거나 사라졌으면) null */
+    /**
+     * 대표 앨범을 돌려줌. 고른(또는 이미 고정된) 앨범이 목록에 있으면 항상 그것.
+     * 아직 정해진 적이 없거나 고른 앨범이 사라졌으면, 지금 목록의 첫 앨범을 대표로 정하고
+     * 그 자리에서 저장해 둠 -> 나중에 더 새로운 앨범이 들어와도 대표가 바뀌지 않음.
+     * (표시되는 값과 같은 값을 저장하는 것이라 화면을 다시 그릴 필요 없음)
+     */
     fun pick(key: String, albums: List<Album>): Album? {
-        val p = pathOf(key) ?: return null
-        return albums.firstOrNull { it.path == p }
+        if (albums.isEmpty()) return null
+        val p = pathOf(key)
+        if (p != null) {
+            val saved = albums.firstOrNull { it.path == p }
+            if (saved != null) return saved
+        }
+        val first = albums.first()
+        prefs.edit().putString(key, first.path).apply()
+        return first
     }
 
     companion object {

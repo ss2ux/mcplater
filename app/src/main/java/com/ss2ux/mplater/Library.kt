@@ -34,11 +34,11 @@ data class Album(
 data class ArtistGroup(val name: String, val albums: List<Album>)
 
 enum class AlbumSort(val label: String) {
-    RELEASE("발매 순"), NAME("이름 순"), ARTIST("아티스트 순")
+    RELEASE("발매 순"), NAME("이름 순"), ARTIST("아티스트 순"), RECENT("최근 추가 순")
 }
 
 enum class ArtistSort(val label: String) {
-    RECENT("최근 추가순"), NAME("이름 순"), RELEASE("발매 순")
+    RECENT("최근 추가 순"), NAME("이름 순"), RELEASE("발매 순")
 }
 
 object ArtCache {
@@ -142,6 +142,9 @@ fun sortAlbums(albums: List<Album>, sort: AlbumSort): List<Album> = when (sort) 
     )
     AlbumSort.ARTIST -> albums.sortedWith(
         compareBy<Album> { it.artist.lowercase() }.thenBy { it.name.lowercase() }
+    )
+    AlbumSort.RECENT -> albums.sortedWith(
+        compareByDescending<Album> { it.addedAt }.thenBy { it.name.lowercase() }
     )
 }
 
