@@ -21,6 +21,18 @@ import androidx.compose.animation.slideOutVertically
 import androidx.compose.animation.togetherWith
 import androidx.compose.foundation.ExperimentalFoundationApi
 import androidx.compose.foundation.Image
+import androidx.compose.ui.platform.LocalHapticFeedback
+import androidx.compose.ui.platform.LocalDensity
+import androidx.compose.ui.layout.onSizeChanged
+import androidx.compose.ui.input.pointer.pointerInput
+import androidx.compose.ui.hapticfeedback.HapticFeedbackType
+import androidx.compose.ui.graphics.StrokeCap
+import androidx.compose.ui.geometry.Offset
+import androidx.compose.foundation.gestures.drag
+import androidx.compose.foundation.gestures.awaitLongPressOrCancellation
+import androidx.compose.foundation.gestures.awaitFirstDown
+import androidx.compose.foundation.gestures.awaitEachGesture
+import androidx.compose.foundation.Canvas
 import androidx.compose.foundation.background
 import androidx.compose.foundation.basicMarquee
 import androidx.compose.foundation.clickable
@@ -445,47 +457,96 @@ private fun SkipFiveButton(forward: Boolean, size: Dp = 40.dp, onClick: () -> Un
 
 private val VolumeBlue = Color(0xFF4DA6F0)
 
-/** 맨 아래 볼륨 바: 기기 미디어 볼륨(하드웨어 볼륨 버튼과 같은 값)을 조절 */
+/**
+ * 맨 아래 볼륨 바: 기기 미디어 볼륨(하드웨어 볼륨 버튼과 같은 값)을 조절.
+ * 바의 아무 곳이나 눌러서 값이 점프하지 않도록, 동그라미(손잡이)를 길게 눌러 잡은 뒤에만
+ * 좌우로 끌어서 움직인다. (잡히면 진동 + 동그라미가 조금 커짐)
+ */
 @Composable
 private fun VolumeBar(modifier: Modifier = Modifier, iconSize: Dp = 24.dp) {
     val context = LocalContext.current
+    val density = LocalDensity.current
+    val haptic = LocalHapticFeedback.current
     val am = remember { context.getSystemService(Context.AUDIO_SERVICE) as AudioManager }
     val maxVol = remember { am.getStreamMaxVolume(AudioManager.STREAM_MUSIC).coerceAtLeast(1) }
     var vol by remember { mutableStateOf(am.getStreamVolume(AudioManager.STREAM_MUSIC).toFloat()) }
-    var touching by remember { mutableStateOf(false) }
+    var grabbed by remember { mutableStateOf(false) }
+    var widthPx by remember { mutableStateOf(0f) }
 
-    // 하드웨어 볼륨 버튼으로 바꾼 값도 따라가기 (끌고 있을 때는 제외)
+    // 하드웨어 볼륨 버튼으로 바꾼 값도 따라가기 (잡고 있을 때는 제외)
     LaunchedEffect(Unit) {
         while (true) {
-            if (!touching) vol = am.getStreamVolume(AudioManager.STREAM_MUSIC).toFloat()
+            if (!grabbed) vol = am.getStreamVolume(AudioManager.STREAM_MUSIC).toFloat()
             delay(300)
         }
     }
+
+    val thumbR = with(density) { 10.dp.toPx() }
+    val thumbRGrabbed = with(density) { 13.dp.toPx() }
+    val trackH = with(density) { 4.dp.toPx() }
+    val hitSlop = with(density) { 28.dp.toPx() }   // 동그라미 주변 이 정도 안쪽을 눌러야 잡을 수 있음
 
     Row(
         modifier = modifier.fillMaxWidth(),
         verticalAlignment = Alignment.CenterVertically
     ) {
         Icon(Icons.Filled.VolumeDown, "볼륨 작게", tint = PWhite, modifier = Modifier.size(iconSize))
-        Slider(
-            value = vol.coerceIn(0f, maxVol.toFloat()),
-            onValueChange = {
-                touching = true
-                vol = it
-                try {
-                    am.setStreamVolume(AudioManager.STREAM_MUSIC, it.roundToInt(), 0)
-                } catch (e: Exception) {
+        Canvas(
+            modifier = Modifier
+                .weight(1f)
+                .height(48.dp)
+                .padding(horizontal = 8.dp)
+                .onSizeChanged { widthPx = it.width.toFloat() }
+                .pointerInput(Unit) {
+                    awaitEachGesture {
+                        val down = awaitFirstDown(requireUnconsumed = false)
+                        val left = thumbR
+                        val right = (widthPx - thumbR).coerceAtLeast(left + 1f)
+                        val thumbX = left + (right - left) * (vol / maxVol)
+                        // 동그라미 근처가 아니면 무시 (바를 눌러도 아무 일 없음)
+                        if (kotlin.math.abs(down.position.x - thumbX) > hitSlop) return@awaitEachGesture
+                        // 길게 눌러야 잡힘. 그 전에 손가락이 움직이거나 떼면 취소
+                        val held = awaitLongPressOrCancellation(down.id) ?: return@awaitEachGesture
+                        grabbed = true
+                        haptic.performHapticFeedback(HapticFeedbackType.LongPress)
+                        val grabOffset = held.position.x - thumbX
+                        try {
+                            drag(held.id) { change ->
+                                change.consume()
+                                val center = change.position.x - grabOffset
+                                val frac = ((center - left) / (right - left)).coerceIn(0f, 1f)
+                                vol = frac * maxVol
+                                try {
+                                    am.setStreamVolume(AudioManager.STREAM_MUSIC, vol.roundToInt(), 0)
+                                } catch (e: Exception) {
+                                }
+                            }
+                        } finally {
+                            grabbed = false
+                        }
+                    }
                 }
-            },
-            onValueChangeFinished = { touching = false },
-            valueRange = 0f..maxVol.toFloat(),
-            colors = SliderDefaults.colors(
-                thumbColor = PWhite,
-                activeTrackColor = VolumeBlue,
-                inactiveTrackColor = Color(0x66FFFFFF)
-            ),
-            modifier = Modifier.weight(1f).padding(horizontal = 8.dp)
-        )
+        ) {
+            val left = thumbR
+            val right = (size.width - thumbR).coerceAtLeast(left + 1f)
+            val cy = size.height / 2f
+            val x = left + (right - left) * (vol.coerceIn(0f, maxVol.toFloat()) / maxVol)
+            drawLine(
+                color = Color(0x66FFFFFF),
+                start = Offset(left, cy), end = Offset(right, cy),
+                strokeWidth = trackH, cap = StrokeCap.Round
+            )
+            drawLine(
+                color = VolumeBlue,
+                start = Offset(left, cy), end = Offset(x, cy),
+                strokeWidth = trackH, cap = StrokeCap.Round
+            )
+            drawCircle(
+                color = PWhite,
+                radius = if (grabbed) thumbRGrabbed else thumbR,
+                center = Offset(x, cy)
+            )
+        }
         Icon(Icons.Filled.VolumeUp, "볼륨 크게", tint = PWhite, modifier = Modifier.size(iconSize))
     }
 }
