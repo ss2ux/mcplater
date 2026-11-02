@@ -64,11 +64,9 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.draw.drawWithContent
-import androidx.compose.ui.geometry.Rect
-import androidx.compose.ui.graphics.Path
-import androidx.compose.ui.graphics.PathMeasure
-import androidx.compose.ui.graphics.StrokeCap
-import androidx.compose.ui.graphics.drawscope.Stroke
+import androidx.compose.ui.geometry.Size
+import androidx.compose.ui.graphics.Brush
+import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.asImageBitmap
 import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.layout.ContentScale
@@ -78,7 +76,9 @@ import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
+import androidx.core.graphics.ColorUtils
 import androidx.media3.session.MediaController
+import androidx.palette.graphics.Palette
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.launch
@@ -443,27 +443,34 @@ fun PlaceholderTab(text: String, modifier: Modifier = Modifier) {
     }
 }
 
-/** 알약 테두리 경로: 위쪽 가운데에서 시작해 시계 방향으로 한 바퀴 */
-private fun pillPath(w: Float, h: Float, inset: Float): Path {
-    val left = inset
-    val top = inset
-    val right = w - inset
-    val bottom = h - inset
-    val r = (bottom - top) / 2f
-    val p = Path()
-    p.moveTo((left + right) / 2f, top)
-    p.lineTo(right - r, top)
-    p.arcTo(Rect(right - 2 * r, top, right, bottom), -90f, 180f, false)
-    p.lineTo(left + r, bottom)
-    p.arcTo(Rect(left, top, left + 2 * r, bottom), 90f, 180f, false)
-    p.lineTo((left + right) / 2f, top)
-    return p
+/** 앨범아트에서 알약을 채울 색 두 가지(왼쪽 색, 오른쪽 색)를 뽑음. 어두운 테마는 짙게, 밝은 테마는 연하게 */
+private suspend fun miniFillColors(bmp: Bitmap?, dark: Boolean): Pair<Color, Color>? =
+    withContext(Dispatchers.Default) {
+        if (bmp == null) return@withContext null
+        try {
+            val small = Bitmap.createScaledBitmap(bmp, 64, 64, true)
+            val p = Palette.from(small).maximumColorCount(16).generate()
+            val a = p.darkMutedSwatch ?: p.mutedSwatch ?: p.dominantSwatch ?: p.vibrantSwatch
+            val b = p.vibrantSwatch ?: p.lightVibrantSwatch ?: p.dominantSwatch ?: a
+            if (a == null || b == null) null
+            else Pair(miniTone(a.rgb, dark), miniTone(b.rgb, dark))
+        } catch (e: Throwable) {
+            null
+        }
+    }
+
+private fun miniTone(rgb: Int, dark: Boolean): Color {
+    val hsl = FloatArray(3)
+    ColorUtils.colorToHSL(rgb, hsl)
+    hsl[1] = hsl[1].coerceAtMost(0.75f)
+    hsl[2] = if (dark) hsl[2].coerceIn(0.26f, 0.42f) else hsl[2].coerceIn(0.74f, 0.86f)
+    return Color(ColorUtils.HSLToColor(hsl))
 }
 
 /**
  * 하단 알약 모양 미니 플레이어 (눌러서 재생 화면 열기).
  * 왼쪽 원형 앨범아트, 제목/아티스트(길면 흘러감), 이전/재생·일시정지/다음.
- * 재생 진행은 알약 테두리를 따라 위 가운데에서 시계 방향으로 채워짐.
+ * 재생 진행은 알약 안쪽이 앨범 색 그라데이션으로 왼쪽에서 오른쪽으로 차오르는 방식.
  */
 @OptIn(ExperimentalFoundationApi::class)
 @Composable
@@ -494,8 +501,17 @@ fun MiniPlayer(
         label = "miniProgress"
     )
 
-    val trackColor = colors.textSecondary.copy(alpha = 0.25f)
-    val progressColor = colors.accent
+    // 앨범아트에서 뽑은 색 두 가지(왼쪽 -> 오른쪽 그라데이션). 곡이 바뀌면 부드럽게 변함
+    val context = LocalContext.current
+    val dark = colors.dark
+    val fillPair by produceState<Pair<Color, Color>?>(null, album?.path, dark) {
+        val a = album
+        value = if (a == null) null
+        else withContext(Dispatchers.IO) { miniFillColors(loadArt(context, a), dark) }
+    }
+    val fallback = colors.accent.copy(alpha = 0.35f)
+    val fillA by animateColorAsState(fillPair?.first ?: fallback, tween(500), label = "miniFillA")
+    val fillB by animateColorAsState(fillPair?.second ?: fallback, tween(500), label = "miniFillB")
 
     Surface(
         shape = CircleShape,
@@ -512,20 +528,17 @@ fun MiniPlayer(
                 .clip(CircleShape)
                 .clickable { onOpen() }
                 .drawWithContent {
-                    drawContent()
-                    val stroke = 2.5.dp.toPx()
-                    val path = pillPath(size.width, size.height, stroke / 2f)
-                    drawPath(path, trackColor, style = Stroke(width = stroke))
-                    if (shownProgress > 0.003f) {
-                        val pm = PathMeasure()
-                        pm.setPath(path, false)
-                        val seg = Path()
-                        pm.getSegment(0f, pm.length * shownProgress, seg, true)
-                        drawPath(
-                            seg, progressColor,
-                            style = Stroke(width = stroke, cap = StrokeCap.Round)
+                    // 재생한 만큼 왼쪽부터 앨범 색이 차오름 (알약 모양으로 이미 잘려 있음)
+                    val w = size.width * shownProgress
+                    if (w > 1f) {
+                        drawRect(
+                            brush = Brush.horizontalGradient(
+                                listOf(fillA, fillB), startX = 0f, endX = size.width
+                            ),
+                            size = Size(w, size.height)
                         )
                     }
+                    drawContent()
                 }
                 .padding(start = 10.dp, end = 12.dp),
             verticalAlignment = Alignment.CenterVertically
