@@ -21,6 +21,19 @@ import androidx.compose.animation.slideOutVertically
 import androidx.compose.animation.togetherWith
 import androidx.compose.foundation.ExperimentalFoundationApi
 import androidx.compose.foundation.Image
+import kotlinx.coroutines.launch
+import kotlinx.coroutines.Job
+import androidx.compose.ui.unit.Velocity
+import androidx.compose.ui.input.nestedscroll.nestedScroll
+import androidx.compose.ui.input.nestedscroll.NestedScrollSource
+import androidx.compose.ui.input.nestedscroll.NestedScrollConnection
+import androidx.compose.runtime.rememberUpdatedState
+import androidx.compose.runtime.rememberCoroutineScope
+import androidx.compose.foundation.gestures.rememberDraggableState
+import androidx.compose.foundation.gestures.draggable
+import androidx.compose.foundation.gestures.Orientation
+import androidx.compose.animation.core.spring
+import androidx.compose.animation.core.animate
 import androidx.compose.ui.platform.LocalHapticFeedback
 import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.layout.onSizeChanged
@@ -144,6 +157,61 @@ fun PlayerScreen(
     // 재생 바를 끄는 동안의 위치 (자막이 이 위치를 따라가도록). 끄지 않을 때는 null
     var scrubMs by remember { mutableStateOf<Long?>(null) }
 
+    // ---- 가운데 화면을 아래로 쓸어내리면 재생 화면이 내려가며 닫힘 ----
+    var dragOffset by remember { mutableStateOf(0f) }       // 화면이 내려간 거리(px)
+    var screenHeightPx by remember { mutableStateOf(1f) }
+    val scope = rememberCoroutineScope()
+    val closeNow by rememberUpdatedState(onClose)
+    val settleJob = remember { arrayOfNulls<Job>(1) }
+    val settle: (Float) -> Unit = { velocityY ->
+        settleJob[0]?.cancel()
+        settleJob[0] = scope.launch {
+            if (dragOffset > screenHeightPx * 0.22f || velocityY > 1500f) {
+                // 충분히 내렸거나 빠르게 쓸었으면 끝까지 내려보내고 닫기
+                animate(dragOffset, screenHeightPx, animationSpec = tween(220)) { v, _ -> dragOffset = v }
+                closeNow()
+                delay(450)
+                dragOffset = 0f
+            } else {
+                // 덜 내렸으면 제자리로 복귀
+                animate(dragOffset, 0f, animationSpec = spring()) { v, _ -> dragOffset = v }
+            }
+        }
+    }
+    val dragState = rememberDraggableState { d -> dragOffset = (dragOffset + d).coerceAtLeast(0f) }
+    // 자막 목록 등 스크롤되는 영역은 맨 위에서 더 내리려 할 때부터 화면이 따라 내려감
+    val dismissNested = remember {
+        object : NestedScrollConnection {
+            override fun onPreScroll(available: Offset, source: NestedScrollSource): Offset {
+                if (dragOffset > 0f && available.y < 0f) {
+                    settleJob[0]?.cancel()
+                    val new = (dragOffset + available.y).coerceAtLeast(0f)
+                    val used = new - dragOffset
+                    dragOffset = new
+                    return Offset(0f, used)
+                }
+                return Offset.Zero
+            }
+
+            override fun onPostScroll(consumed: Offset, available: Offset, source: NestedScrollSource): Offset {
+                if (source == NestedScrollSource.Drag && available.y > 0f) {
+                    settleJob[0]?.cancel()
+                    dragOffset += available.y
+                    return Offset(0f, available.y)
+                }
+                return Offset.Zero
+            }
+
+            override suspend fun onPreFling(available: Velocity): Velocity {
+                if (dragOffset > 0f) {
+                    settle(available.y)
+                    return available
+                }
+                return Velocity.Zero
+            }
+        }
+    }
+
     // 재생 위치를 200ms마다 읽기 (이 화면이 열려 있을 때만)
     LaunchedEffect(controller, track?.id) {
         val c = controller ?: return@LaunchedEffect
@@ -204,7 +272,13 @@ fun PlayerScreen(
         if (fullLyrics && !landscape) fullLyrics = false else onClose()
     }
 
-    Surface(modifier = Modifier.fillMaxSize(), color = Color.Black) {
+    Surface(
+        modifier = Modifier
+            .fillMaxSize()
+            .onSizeChanged { screenHeightPx = it.height.toFloat().coerceAtLeast(1f) }
+            .graphicsLayer { translationY = dragOffset },
+        color = Color.Black
+    ) {
         Box(
             modifier = Modifier
                 .fillMaxSize()
@@ -277,7 +351,16 @@ fun PlayerScreen(
 
                     AnimatedContent(
                         targetState = fullLyrics && cues.isNotEmpty(),
-                        modifier = Modifier.weight(1f).fillMaxWidth(),
+                        modifier = Modifier
+                            .weight(1f)
+                            .fillMaxWidth()
+                            .nestedScroll(dismissNested)
+                            .draggable(
+                                state = dragState,
+                                orientation = Orientation.Vertical,
+                                onDragStarted = { settleJob[0]?.cancel() },
+                                onDragStopped = { v -> settle(v) }
+                            ),
                         transitionSpec = { fadeIn(tween(300)) togetherWith fadeOut(tween(200)) },
                         label = "lyricsMode"
                     ) { full ->
