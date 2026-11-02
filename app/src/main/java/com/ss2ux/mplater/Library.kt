@@ -186,9 +186,11 @@ fun loadArt(context: Context, album: Album): Bitmap? {
     ArtCache.get(album.path)?.let { return it }
     for (t in album.tracks.take(3)) {
         try {
-            val bmp = context.contentResolver.loadThumbnail(t.uri, Size(400, 400), null)
-            ArtCache.put(album.path, bmp)
-            return bmp
+            val bmp = ArtDiskCache.thumb(context, t.id, t.uri, 400)
+            if (bmp != null) {
+                ArtCache.put(album.path, bmp)
+                return bmp
+            }
         } catch (e: Exception) {
             // 이 곡에는 내장 아트가 없음 -> 다음 곡 시도
         }

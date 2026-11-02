@@ -946,11 +946,7 @@ private fun rememberCover(album: Album?, track: Track?): Bitmap? {
         value = withContext(Dispatchers.IO) {
             var b: Bitmap? = null
             if (track != null) {
-                b = try {
-                    context.contentResolver.loadThumbnail(track.uri, Size(1000, 1000), null)
-                } catch (e: Exception) {
-                    null
-                }
+                b = ArtDiskCache.thumb(context, track.id, track.uri, 1000)
             }
             if (b == null && album != null) b = loadArt(context, album)
             b
