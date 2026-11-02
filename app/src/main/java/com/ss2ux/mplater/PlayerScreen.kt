@@ -126,6 +126,8 @@ fun PlayerScreen(
     var showTrackList by rememberSaveable { mutableStateOf(false) }
     var positionMs by remember { mutableStateOf(0L) }
     var durationMs by remember { mutableStateOf(track?.durationMs ?: 0L) }
+    // 재생 바를 끄는 동안의 위치 (자막이 이 위치를 따라가도록). 끄지 않을 때는 null
+    var scrubMs by remember { mutableStateOf<Long?>(null) }
 
     // 재생 위치를 200ms마다 읽기 (이 화면이 열려 있을 때만)
     LaunchedEffect(controller, track?.id) {
@@ -138,10 +140,15 @@ fun PlayerScreen(
     }
 
     val cues = subtitle?.cues ?: emptyList()
-    val idx = if (cues.isEmpty()) -1 else findCueIndex(cues, positionMs)
+    val idx = if (cues.isEmpty()) -1 else findCueIndex(cues, scrubMs ?: positionMs)
     // 다음 자막이 시작되기 전까지는 직전 줄의 강조를 그대로 유지 (첫 자막 전에는 강조 없음)
     val active = idx >= 0
     val onSeek: (Long) -> Unit = { ms -> controller?.seekTo(ms) }
+    val onScrub: (Long?) -> Unit = { v ->
+        // 손을 떼는 순간 자막이 이전 위치로 잠깐 되돌아가지 않도록 위치를 먼저 맞춤
+        if (v == null) scrubMs?.let { positionMs = it }
+        scrubMs = v
+    }
 
     // ---- 앨범아트 + 대표색 그라데이션 ----
     val cover = rememberCover(album, track)
@@ -230,7 +237,7 @@ fun PlayerScreen(
                             controller, isPlaying, positionMs, durationMs,
                             liked,
                             onOpenTrackList, onToggleLike, onAddPlaylist,
-                            onPrev, onBack5, onPlayPause, onForward5, onNext
+                            onPrev, onBack5, onPlayPause, onForward5, onNext, onScrub
                         )
                     }
                 }
@@ -310,7 +317,7 @@ fun PlayerScreen(
                         controller, isPlaying, positionMs, durationMs,
                         liked,
                         onOpenTrackList, onToggleLike, onAddPlaylist,
-                        onPrev, onBack5, onPlayPause, onForward5, onNext
+                        onPrev, onBack5, onPlayPause, onForward5, onNext, onScrub
                     )
                 }
             }
@@ -495,7 +502,8 @@ private fun PortraitControls(
     onBack5: () -> Unit,
     onPlayPause: () -> Unit,
     onForward5: () -> Unit,
-    onNext: () -> Unit
+    onNext: () -> Unit,
+    onScrub: (Long?) -> Unit
 ) {
     var dragging by remember { mutableStateOf<Float?>(null) }
     val max = durationMs.coerceAtLeast(1L).toFloat()
@@ -513,11 +521,12 @@ private fun PortraitControls(
         PlayerSlider(
             value = dragging ?: positionMs.toFloat(),
             max = max,
-            onChange = { dragging = it },
+            onChange = { dragging = it; onScrub(it.toLong()) },
             onFinish = {
                 val d = dragging
                 if (d != null) controller?.seekTo(d.toLong())
                 dragging = null
+                onScrub(null)
             }
         )
         Row(
@@ -557,7 +566,8 @@ private fun LandscapeControls(
     onBack5: () -> Unit,
     onPlayPause: () -> Unit,
     onForward5: () -> Unit,
-    onNext: () -> Unit
+    onNext: () -> Unit,
+    onScrub: (Long?) -> Unit
 ) {
     var dragging by remember { mutableStateOf<Float?>(null) }
     val max = durationMs.coerceAtLeast(1L).toFloat()
@@ -570,11 +580,12 @@ private fun LandscapeControls(
             PlayerSlider(
                 value = dragging ?: positionMs.toFloat(),
                 max = max,
-                onChange = { dragging = it },
+                onChange = { dragging = it; onScrub(it.toLong()) },
                 onFinish = {
                     val d = dragging
                     if (d != null) controller?.seekTo(d.toLong())
                     dragging = null
+                    onScrub(null)
                 },
                 modifier = Modifier.weight(1f).height(32.dp).padding(horizontal = 8.dp)
             )
