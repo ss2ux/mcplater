@@ -277,12 +277,20 @@ fun AppScreen(resumeTick: Int, themeIdx: Int, onTheme: (Int) -> Unit) {
                 Toast.makeText(context, "내부 저장소의 폴더만 지원합니다", Toast.LENGTH_LONG).show()
             } else {
                 // 자막 파일을 읽을 수 있도록 폴더 접근 권한을 영구 저장
+                // (읽기 + 쓰기: 자막 수정 저장에 필요. 쓰기가 안 되면 읽기만이라도 저장)
                 try {
                     context.contentResolver.takePersistableUriPermission(
-                        uri, Intent.FLAG_GRANT_READ_URI_PERMISSION
+                        uri,
+                        Intent.FLAG_GRANT_READ_URI_PERMISSION or Intent.FLAG_GRANT_WRITE_URI_PERMISSION
                     )
                 } catch (e: Exception) {
-                    Toast.makeText(context, "폴더 권한 저장 실패: ${e.message}", Toast.LENGTH_LONG).show()
+                    try {
+                        context.contentResolver.takePersistableUriPermission(
+                            uri, Intent.FLAG_GRANT_READ_URI_PERMISSION
+                        )
+                    } catch (e2: Exception) {
+                        Toast.makeText(context, "폴더 권한 저장 실패: ${e2.message}", Toast.LENGTH_LONG).show()
+                    }
                 }
                 val rel = if (path.isEmpty()) "" else path.trimEnd('/') + "/"
                 prefs.edit()
@@ -742,7 +750,30 @@ fun AppScreen(resumeTick: Int, themeIdx: Int, onTheme: (Int) -> Unit) {
                 subtitle = subtitle,
                 subtitleStatus = subtitleStatus,
                 onPlayAlbum = { a, i -> playAlbum(a, i) },
-                onClose = { showPlayer = false }
+                onClose = { showPlayer = false },
+                onEditCue = onEditCue@{ index, newText ->
+                    val cur = subtitle
+                    val tu = treeUri
+                    val cue = cur?.cues?.getOrNull(index)
+                    if (cur == null || tu == null || cue == null) return@onEditCue
+                    val editedTrackId = nowId
+                    scope.launch {
+                        val out = withContext(Dispatchers.IO) {
+                            saveCueEdit(context, Uri.parse(tu), cur, cue, newText)
+                        }
+                        val saved = out.result
+                        if (saved == null) {
+                            Toast.makeText(context, out.error ?: "저장 실패", Toast.LENGTH_LONG).show()
+                        } else {
+                            // 그 사이 다른 곡으로 넘어갔다면 화면의 자막은 건드리지 않음
+                            if (nowId == editedTrackId) {
+                                subtitle = saved
+                                subtitleStatus = "자막 O: ${saved.fileName} · ${saved.cues.size}줄"
+                            }
+                            Toast.makeText(context, out.note ?: "자막을 저장했어요", Toast.LENGTH_SHORT).show()
+                        }
+                    }
+                }
             )
         }
 

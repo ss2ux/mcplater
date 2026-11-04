@@ -49,6 +49,15 @@ import androidx.compose.foundation.Canvas
 import androidx.compose.foundation.background
 import androidx.compose.foundation.basicMarquee
 import androidx.compose.foundation.clickable
+import androidx.compose.foundation.combinedClickable
+import androidx.compose.material3.AlertDialog
+import androidx.compose.material3.OutlinedTextField
+import androidx.compose.material3.OutlinedTextFieldDefaults
+import androidx.compose.ui.focus.FocusRequester
+import androidx.compose.ui.focus.focusRequester
+import androidx.compose.ui.text.TextRange
+import androidx.compose.ui.text.TextStyle
+import androidx.compose.ui.text.input.TextFieldValue
 import androidx.compose.foundation.interaction.DragInteraction
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
@@ -146,7 +155,9 @@ fun PlayerScreen(
     subtitle: SubtitleResult?,
     subtitleStatus: String,
     onPlayAlbum: (Album, Int) -> Unit,
-    onClose: () -> Unit
+    onClose: () -> Unit,
+    // 자막 한 줄 수정 저장 (줄 번호, 새 텍스트). null 이면 수정 기능 없음
+    onEditCue: ((Int, String) -> Unit)? = null
 ) {
     val context = LocalContext.current
     val landscape = LocalConfiguration.current.orientation == Configuration.ORIENTATION_LANDSCAPE
@@ -329,7 +340,7 @@ fun PlayerScreen(
                                 }
                             }
                             if (cues.isNotEmpty()) {
-                                LyricsList(cues, idx, active, onSeek, Modifier.weight(1f).fillMaxWidth())
+                                LyricsList(cues, idx, active, onSeek, Modifier.weight(1f).fillMaxWidth(), onEditCue)
                             } else {
                                 Box(
                                     modifier = Modifier.weight(1f).fillMaxWidth(),
@@ -393,9 +404,16 @@ fun PlayerScreen(
                                         iterations = Int.MAX_VALUE, delayMillis = 1500, velocity = 40.dp
                                     )
                                 )
-                                // 작가란은 없애고 같은 높이의 빈 공간만 둠
-                                Spacer(Modifier.height(18.dp))
-                                LyricsList(cues, idx, active, onSeek, Modifier.weight(1f).fillMaxWidth())
+                                // 작가란 자리: 수정 방법 안내 (같은 높이 유지)
+                                Box(
+                                    modifier = Modifier.fillMaxWidth().height(18.dp),
+                                    contentAlignment = Alignment.Center
+                                ) {
+                                    if (onEditCue != null) {
+                                        Text("줄을 길게 누르면 수정할 수 있어요", fontSize = 11.sp, color = PDim)
+                                    }
+                                }
+                                LyricsList(cues, idx, active, onSeek, Modifier.weight(1f).fillMaxWidth(), onEditCue)
                             }
                         } else {
                             Column(
@@ -876,15 +894,76 @@ fun MiniLyrics(
     }
 }
 
-/** 전체 자막 목록. 현재 줄 강조 + 자동 스크롤(현재 줄을 위쪽 35% 지점에), 줄을 누르면 그 시점으로 이동 */
+/** 자막 한 줄 수정 창 */
+@Composable
+private fun CueEditDialog(cue: Cue, onSave: (String) -> Unit, onDismiss: () -> Unit) {
+    var tf by remember(cue) { mutableStateOf(TextFieldValue(cue.text, TextRange(cue.text.length))) }
+    val focus = remember { FocusRequester() }
+    LaunchedEffect(cue) {
+        delay(150)
+        runCatching { focus.requestFocus() }
+    }
+    AlertDialog(
+        onDismissRequest = onDismiss,
+        containerColor = Color(0xFF1E1E1E),
+        title = { Text("자막 수정 · ${formatTime(cue.startMs)}", color = PWhite, fontSize = 16.sp) },
+        text = {
+            OutlinedTextField(
+                value = tf,
+                onValueChange = { tf = it },
+                modifier = Modifier.fillMaxWidth().focusRequester(focus),
+                textStyle = TextStyle(color = PWhite, fontSize = 16.sp),
+                minLines = 2,
+                maxLines = 8,
+                colors = OutlinedTextFieldDefaults.colors(
+                    focusedTextColor = PWhite,
+                    unfocusedTextColor = PWhite,
+                    cursorColor = PWhite,
+                    focusedBorderColor = PWhite,
+                    unfocusedBorderColor = PDim
+                )
+            )
+        },
+        confirmButton = {
+            TextButton(
+                onClick = { onSave(tf.text) },
+                enabled = tf.text.isNotBlank() && tf.text != cue.text
+            ) { Text("저장") }
+        },
+        dismissButton = {
+            TextButton(onClick = onDismiss) { Text("취소", color = PDim) }
+        }
+    )
+}
+
+/**
+ * 전체 자막 목록. 현재 줄 강조 + 자동 스크롤(현재 줄을 위쪽 35% 지점에),
+ * 줄을 누르면 그 시점으로 이동, 줄을 길게 누르면 텍스트 수정 (onEdit 이 있을 때)
+ */
+@OptIn(ExperimentalFoundationApi::class)
 @Composable
 fun LyricsList(
     cues: List<Cue>,
     idx: Int,
     active: Boolean,
     onSeek: (Long) -> Unit,
-    modifier: Modifier = Modifier
+    modifier: Modifier = Modifier,
+    onEdit: ((Int, String) -> Unit)? = null
 ) {
+    val haptic = LocalHapticFeedback.current
+    var editIdx by remember { mutableStateOf(-1) }
+    val editing = cues.getOrNull(editIdx)
+    if (editing != null && onEdit != null) {
+        CueEditDialog(
+            cue = editing,
+            onSave = { text ->
+                onEdit(editIdx, text)
+                editIdx = -1
+            },
+            onDismiss = { editIdx = -1 }
+        )
+    }
+
     val listState = rememberLazyListState(
         initialFirstVisibleItemIndex = (idx - 2).coerceAtLeast(0)
     )
@@ -924,10 +1003,19 @@ fun LyricsList(
                 color = lineColor,
                 modifier = Modifier
                     .fillMaxWidth()
-                    .clickable {
-                        lastUserTouch[0] = SystemClock.elapsedRealtime()
-                        onSeek(cue.startMs)
-                    }
+                    .combinedClickable(
+                        onClick = {
+                            lastUserTouch[0] = SystemClock.elapsedRealtime()
+                            onSeek(cue.startMs)
+                        },
+                        onLongClick = if (onEdit != null) {
+                            {
+                                lastUserTouch[0] = SystemClock.elapsedRealtime()
+                                haptic.performHapticFeedback(HapticFeedbackType.LongPress)
+                                editIdx = i
+                            }
+                        } else null
+                    )
                     .padding(vertical = 10.dp, horizontal = 4.dp)
             )
         }

@@ -8,53 +8,72 @@ import java.nio.charset.CharacterCodingException
 import java.nio.charset.Charset
 import java.nio.charset.CodingErrorAction
 
-data class Cue(val startMs: Long, val endMs: Long, val text: String)
+/** srcIdx: 원본 파일에서 이 줄의 위치 (srt/vtt = 블록 번호, lrc = 줄 번호). 수정 후 저장할 때 사용 */
+data class Cue(val startMs: Long, val endMs: Long, val text: String, val srcIdx: Int = -1)
 
 data class SubtitleResult(
     val fileName: String?,      // 찾은 자막 파일 이름 (없으면 null)
     val cues: List<Cue>,
-    val error: String? = null   // 읽기 중 오류가 났을 때 메시지
+    val error: String? = null,  // 읽기 중 오류가 났을 때 메시지
+    val docId: String? = null   // 자막 파일의 documentId (수정 저장용)
 )
 
+/** 디코딩 결과 + 원래 인코딩 정보 (저장할 때 같은 인코딩/BOM으로 되돌리기 위함) */
+class DecodedSubtitle(val text: String, val charset: Charset, val bom: ByteArray)
+
 /** 바이트 -> 문자열. UTF-8 엄격 검사에 실패하면 CP949(EUC-KR)로 다시 해석 */
-fun decodeSubtitle(bytes: ByteArray): String {
+fun decodeSubtitle(bytes: ByteArray): String = decodeSubtitleEx(bytes).text
+
+fun decodeSubtitleEx(bytes: ByteArray): DecodedSubtitle {
     var b = bytes
     if (b.size >= 2 && b[0] == 0xFF.toByte() && b[1] == 0xFE.toByte()) {
-        return String(b, 2, b.size - 2, Charsets.UTF_16LE)
+        return DecodedSubtitle(String(b, 2, b.size - 2, Charsets.UTF_16LE), Charsets.UTF_16LE, b.copyOfRange(0, 2))
     }
     if (b.size >= 2 && b[0] == 0xFE.toByte() && b[1] == 0xFF.toByte()) {
-        return String(b, 2, b.size - 2, Charsets.UTF_16BE)
+        return DecodedSubtitle(String(b, 2, b.size - 2, Charsets.UTF_16BE), Charsets.UTF_16BE, b.copyOfRange(0, 2))
     }
+    var bom = ByteArray(0)
     if (b.size >= 3 && b[0] == 0xEF.toByte() && b[1] == 0xBB.toByte() && b[2] == 0xBF.toByte()) {
+        bom = b.copyOfRange(0, 3)
         b = b.copyOfRange(3, b.size)
     }
     return try {
         val decoder = Charsets.UTF_8.newDecoder()
             .onMalformedInput(CodingErrorAction.REPORT)
             .onUnmappableCharacter(CodingErrorAction.REPORT)
-        decoder.decode(ByteBuffer.wrap(b)).toString()
+        DecodedSubtitle(decoder.decode(ByteBuffer.wrap(b)).toString(), Charsets.UTF_8, bom)
     } catch (e: CharacterCodingException) {
         val cs = try {
             Charset.forName("x-windows-949")
         } catch (e2: Exception) {
             Charset.forName("EUC-KR")
         }
-        String(b, cs)
+        DecodedSubtitle(String(b, cs), cs, ByteArray(0))
     }
 }
 
-/** 파일 확장자에 따라 lrc / srt·vtt 파서를 선택 */
-fun parseSubtitle(fileName: String, rawText: String): List<Cue> {
-    val text = rawText.replace("\r\n", "\n").replace('\r', '\n')
-    return when (fileName.substringAfterLast('.').lowercase()) {
-        "lrc" -> parseLrc(text)
+/** 파일 확장자(와 내용)로 형식 판단: "lrc" / "srt"(srt·vtt 공용) / null(자막 아님) */
+private fun subtitleKind(fileName: String, text: String): String? =
+    when (fileName.substringAfterLast('.').lowercase()) {
+        "lrc" -> "lrc"
         // .txt 는 내용을 보고 판단: 시간 정보가 있으면 자막, 없으면(그냥 글) 자막이 아님
         "txt" -> when {
-            text.contains("-->") -> parseSrtVtt(text)
-            lrcTimeRegex.containsMatchIn(text) -> parseLrc(text)
-            else -> emptyList()
+            text.contains("-->") -> "srt"
+            lrcTimeRegex.containsMatchIn(text) -> "lrc"
+            else -> null
         }
-        else -> parseSrtVtt(text)
+        else -> "srt"
+    }
+
+private fun normalizeNewlines(raw: String): String = raw.replace("\r\n", "\n").replace('\r', '\n')
+
+/** 파일 확장자에 따라 lrc / srt·vtt 파서를 선택 */
+fun parseSubtitle(fileName: String, rawText: String): List<Cue> {
+    val text = normalizeNewlines(rawText)
+    return when (subtitleKind(fileName, text)) {
+        "lrc" -> parseLrc(text)
+        "srt" -> parseSrtVtt(text)
+        else -> emptyList()
     }
 }
 
@@ -64,8 +83,8 @@ private val lrcWordTagRegex = Regex("""<\d+:\d+(?:[.:]\d+)?>""")
 
 private fun parseLrc(text: String): List<Cue> {
     var offset = 0L
-    val raw = ArrayList<Pair<Long, String>>()
-    for (line in text.split('\n')) {
+    val raw = ArrayList<Triple<Long, String, Int>>()
+    for ((li, line) in text.split('\n').withIndex()) {
         val l = line.trim()
         if (l.isEmpty()) continue
         val offMatch = lrcOffsetRegex.find(l)
@@ -82,15 +101,15 @@ private fun parseLrc(text: String): List<Cue> {
             val sec = m.groupValues[2].toLong()
             val frac = m.groupValues[3].padEnd(3, '0').take(3).toLongOrNull() ?: 0L
             val start = ((min * 60 + sec) * 1000 + frac - offset).coerceAtLeast(0L)
-            raw.add(start to content)
+            raw.add(Triple(start, content, li))
         }
     }
     val sorted = raw.sortedBy { it.first }
     val cues = ArrayList<Cue>()
     for (i in sorted.indices) {
-        val (start, content) = sorted[i]
+        val (start, content, li) = sorted[i]
         val end = if (i + 1 < sorted.size) sorted[i + 1].first else start + 5000
-        if (content.isNotBlank()) cues.add(Cue(start, end, content))
+        if (content.isNotBlank()) cues.add(Cue(start, end, content, li))
     }
     return cues
 }
@@ -99,9 +118,35 @@ private val blockSplitRegex = Regex("""\n[ \t]*\n""")
 private val tagRegex = Regex("""<[^>]+>""")
 private val assTagRegex = Regex("""\{\\[^}]*\}""")
 
+private val trimChars = charArrayOf('\uFEFF', '\n', ' ')
+
+/** 앞뒤 공백/BOM을 뺀 구간 [시작, 끝) */
+private fun trimBounds(text: String): Pair<Int, Int> {
+    var s = 0
+    var e = text.length
+    while (s < e && text[s] in trimChars) s++
+    while (e > s && text[e - 1] in trimChars) e--
+    return s to e
+}
+
+/** 빈 줄로 나뉜 블록들의 [시작, 끝) 위치 */
+private fun blockRanges(core: String): List<Pair<Int, Int>> {
+    val out = ArrayList<Pair<Int, Int>>()
+    var pos = 0
+    for (m in blockSplitRegex.findAll(core)) {
+        out.add(pos to m.range.first)
+        pos = m.range.last + 1
+    }
+    out.add(pos to core.length)
+    return out
+}
+
 private fun parseSrtVtt(text: String): List<Cue> {
     val cues = ArrayList<Cue>()
-    for (block in text.trim('\uFEFF', '\n', ' ').split(blockSplitRegex)) {
+    val (ts, te) = trimBounds(text)
+    val core = text.substring(ts, te)
+    for ((bi, range) in blockRanges(core).withIndex()) {
+        val block = core.substring(range.first, range.second)
         val lines = block.split('\n')
         if (lines.isEmpty()) continue
         val first = lines[0].trim()
@@ -120,7 +165,7 @@ private fun parseSrtVtt(text: String): List<Cue> {
             .replace("&lt;", "<")
             .replace("&gt;", ">")
             .trim()
-        if (body.isNotEmpty()) cues.add(Cue(start, end, body))
+        if (body.isNotEmpty()) cues.add(Cue(start, end, body, bi))
     }
     return cues.sortedBy { it.startMs }
 }
@@ -208,16 +253,121 @@ fun loadSubtitle(
             val fileUri = DocumentsContract.buildDocumentUriUsingTree(treeUri, docId)
             val bytes = context.contentResolver.openInputStream(fileUri)?.use { it.readBytes() }
             if (bytes == null) {
-                if (!isTxt && fallback == null) fallback = SubtitleResult(key, emptyList(), "파일을 열 수 없음")
+                if (!isTxt && fallback == null) fallback = SubtitleResult(key, emptyList(), "파일을 열 수 없음", docId)
                 continue
             }
             if (isTxt && bytes.size > 2_000_000) continue   // 너무 큰 txt는 자막이 아닌 것으로 봄
             val cues = parseSubtitle(key, decodeSubtitle(bytes))
-            if (cues.isNotEmpty()) return SubtitleResult(key, cues)
-            if (!isTxt && fallback == null) fallback = SubtitleResult(key, cues)
+            if (cues.isNotEmpty()) return SubtitleResult(key, cues, null, docId)
+            if (!isTxt && fallback == null) fallback = SubtitleResult(key, cues, null, docId)
         }
         fallback ?: SubtitleResult(null, emptyList())
     } catch (e: Throwable) {
         SubtitleResult(null, emptyList(), e.message ?: e.toString())
+    }
+}
+
+// ------------------------------------------------------------------
+// 자막 수정 저장
+// ------------------------------------------------------------------
+
+data class SaveEditResult(
+    val result: SubtitleResult?,   // 저장 후 다시 읽은 자막 (실패하면 null)
+    val error: String?,            // 실패 사유
+    val note: String? = null       // 성공했지만 알려줄 내용 (예: 인코딩이 바뀜)
+)
+
+/** srt/vtt: 수정할 줄의 본문 부분만 바꿔 끼움. 시간·번호·다른 줄은 원본 그대로 유지 */
+private fun patchSrtVtt(isVtt: Boolean, text: String, cue: Cue, newBody: String): String? {
+    val (ts, te) = trimBounds(text)
+    val core = text.substring(ts, te)
+    val r = blockRanges(core).getOrNull(cue.srcIdx) ?: return null
+    val block = core.substring(r.first, r.second)
+    var off = 0
+    var bodyStart = -1
+    for (line in block.split('\n')) {
+        if (line.contains("-->")) {
+            bodyStart = off + line.length + 1
+            break
+        }
+        off += line.length + 1
+    }
+    if (bodyStart < 0 || bodyStart > block.length) return null
+    val body = if (isVtt) newBody.replace("&", "&amp;").replace("<", "&lt;") else newBody
+    return text.substring(0, ts) +
+        core.substring(0, r.first + bodyStart) + body + core.substring(r.second) +
+        text.substring(te)
+}
+
+/** lrc: 해당 줄에서 시간 태그 뒤의 글만 교체 */
+private fun patchLrc(text: String, cue: Cue, newBody: String): String? {
+    val lines = text.split('\n').toMutableList()
+    val line = lines.getOrNull(cue.srcIdx) ?: return null
+    val m = lrcTimeRegex.findAll(line).lastOrNull() ?: return null
+    val rest = line.substring(m.range.last + 1)
+    val lead = rest.takeWhile { it == ' ' || it == '\t' }
+    lines[cue.srcIdx] = line.substring(0, m.range.last + 1) + lead + newBody.replace("\n", " ")
+    return lines.joinToString("\n")
+}
+
+/** 원래 인코딩/BOM으로 되돌려 인코딩. 원래 인코딩으로 표현 못 하는 글자가 있으면 UTF-8로 저장 */
+private fun encodeSubtitle(text: String, d: DecodedSubtitle): Pair<ByteArray, String?> {
+    var cs = d.charset
+    var bom = d.bom
+    var note: String? = null
+    var bytes = text.toByteArray(cs)
+    val isUnicode = cs == Charsets.UTF_8 || cs == Charsets.UTF_16LE || cs == Charsets.UTF_16BE
+    if (!isUnicode && String(bytes, cs) != text) {
+        cs = Charsets.UTF_8
+        bom = ByteArray(0)
+        bytes = text.toByteArray(cs)
+        note = "원래 인코딩에 없는 글자가 있어 UTF-8로 저장했어요"
+    }
+    return (bom + bytes) to note
+}
+
+/**
+ * 자막 한 줄의 텍스트를 바꿔 원본 파일에 저장하고, 다시 읽은 결과를 돌려준다.
+ * 백그라운드 스레드에서 호출할 것. 저장 직전에 파일을 다시 읽어, 앱 밖에서 바뀌었으면 중단한다.
+ */
+fun saveCueEdit(
+    context: Context,
+    treeUri: Uri,
+    sub: SubtitleResult,
+    cue: Cue,
+    newText: String
+): SaveEditResult {
+    val docId = sub.docId
+    val name = sub.fileName
+    if (docId == null || name == null) return SaveEditResult(null, "수정할 자막 파일을 찾지 못했어요")
+    // 줄 안의 빈 줄은 srt/vtt 에서 블록이 쪼개지므로 제거
+    val cleaned = newText.split('\n').map { it.trimEnd() }.filter { it.isNotBlank() }
+        .joinToString("\n").trim()
+    if (cleaned.isEmpty()) return SaveEditResult(null, "빈 내용으로는 저장할 수 없어요")
+    return try {
+        val uri = DocumentsContract.buildDocumentUriUsingTree(treeUri, docId)
+        val bytes = context.contentResolver.openInputStream(uri)?.use { it.readBytes() }
+            ?: return SaveEditResult(null, "자막 파일을 열 수 없어요")
+        val dec = decodeSubtitleEx(bytes)
+        val crlf = dec.text.contains("\r\n")
+        val normalized = normalizeNewlines(dec.text)
+        val kind = subtitleKind(name, normalized)
+            ?: return SaveEditResult(null, "자막 형식을 알 수 없어요")
+        val current = if (kind == "lrc") parseLrc(normalized) else parseSrtVtt(normalized)
+        current.firstOrNull { it.srcIdx == cue.srcIdx && it.startMs == cue.startMs && it.text == cue.text }
+            ?: return SaveEditResult(null, "자막 파일이 앱 밖에서 바뀐 것 같아요. 곡을 다시 선택해 주세요")
+        val patched = (if (kind == "lrc") patchLrc(normalized, cue, cleaned)
+        else patchSrtVtt(name.endsWith(".vtt"), normalized, cue, cleaned))
+            ?: return SaveEditResult(null, "수정할 위치를 찾지 못했어요")
+        val out = if (crlf) patched.replace("\n", "\r\n") else patched
+        val (outBytes, note) = encodeSubtitle(out, dec)
+        context.contentResolver.openOutputStream(uri, "wt")?.use { it.write(outBytes) }
+            ?: return SaveEditResult(null, "자막 파일에 쓸 수 없어요")
+        val newCues = if (kind == "lrc") parseLrc(patched) else parseSrtVtt(patched)
+        SaveEditResult(SubtitleResult(name, newCues, null, docId), null, note)
+    } catch (e: SecurityException) {
+        SaveEditResult(null, "저장 권한이 없어요. [폴더 선택]을 한 번 다시 해 주세요")
+    } catch (e: Throwable) {
+        SaveEditResult(null, "저장 실패: ${e.message ?: e.toString()}")
     }
 }
