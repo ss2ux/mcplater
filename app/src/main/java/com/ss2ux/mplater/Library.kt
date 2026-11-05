@@ -26,6 +26,7 @@ data class Album(
     val albumArtist: String,    // 앨범 아티스트 태그 (없으면 artist)
     val artists: List<String>,  // 이 앨범 곡들에 등장하는 모든 아티스트
     val year: Int,              // 발매 연도 (모르면 0)
+    val releaseDate: Int,       // 발매일 yyyyMMdd (월일을 모르면 20250000 처럼 0 으로 채움, 모르면 0). 발매 순 정렬에 쓴다
     val addedAt: Long,          // 가장 최근 추가된 곡의 추가 시각(초)
     val tracks: List<Track>
 )
@@ -51,6 +52,7 @@ private class Row(
     val track: Track,
     val year: Int,
     val added: Long,
+    val modified: Long,
     val albumArtist: String
 )
 
@@ -99,7 +101,8 @@ fun queryAlbums(context: Context, folder: String): List<Album> {
         MediaStore.Audio.Media.RELATIVE_PATH,
         MediaStore.Audio.Media.DISPLAY_NAME,
         MediaStore.Audio.Media.YEAR,
-        MediaStore.Audio.Media.DATE_ADDED
+        MediaStore.Audio.Media.DATE_ADDED,
+        MediaStore.Audio.Media.DATE_MODIFIED
     )
     if (hasAlbumArtist) cols.add(MediaStore.Audio.Media.ALBUM_ARTIST)
 
@@ -116,6 +119,7 @@ fun queryAlbums(context: Context, folder: String): List<Album> {
         val iName = c.getColumnIndexOrThrow(MediaStore.Audio.Media.DISPLAY_NAME)
         val iYear = c.getColumnIndexOrThrow(MediaStore.Audio.Media.YEAR)
         val iAdded = c.getColumnIndexOrThrow(MediaStore.Audio.Media.DATE_ADDED)
+        val iMod = c.getColumnIndexOrThrow(MediaStore.Audio.Media.DATE_MODIFIED)
         val iAA = if (hasAlbumArtist) c.getColumnIndex(MediaStore.Audio.Media.ALBUM_ARTIST) else -1
         while (c.moveToNext()) {
             val id = c.getLong(iId)
@@ -137,27 +141,41 @@ fun queryAlbums(context: Context, folder: String): List<Album> {
                 displayName = c.getString(iName) ?: ""
             )
             groups.getOrPut(path) { mutableListOf() }
-                .add(Row(track, year, c.getLong(iAdded), albumArtist))
+                .add(Row(track, year, c.getLong(iAdded), c.getLong(iMod), albumArtist))
         }
     }
-    return groups.map { (path, rows) ->
+    // MediaStore 의 YEAR 는 연도만 있어서, 월/일은 태그(TDRC 등)에서 직접 읽는다 (곡 id+수정시각으로 저장해 두고 재사용)
+    val dateReader = ReleaseDateReader(context)
+    val result = groups.map { (path, rows) ->
         val sorted = rows.sortedWith(compareBy<Row>({ it.track.trackNo }, { it.track.title }))
         val tracks = sorted.map { it.track }
         val artist = mostCommon(tracks.map { it.artist }) ?: "알 수 없는 아티스트"
         val albumArtist = mostCommon(rows.map { it.albumArtist }) ?: artist
         val artists = tracks.map { it.artist }.filter { it.isNotBlank() }.distinct()
             .ifEmpty { listOf(artist) }
+        // 앨범 발매일: 월/일까지 있는 곡을 찾을 때까지만 읽는다 (보통 첫 곡 하나). 못 찾으면 MediaStore 연도로 대신한다
+        var releaseDate = 0
+        for (r in sorted) {
+            val d = dateReader.get(r.track.id, r.modified, r.track.uri)
+            if (d > releaseDate) releaseDate = d
+            if (d % 10000 != 0 && d % 100 != 0) break
+        }
+        val mediaYear = rows.maxOf { it.year }
+        if (releaseDate == 0 && mediaYear > 0) releaseDate = mediaYear * 10000
         Album(
             path = path,
             name = path.trimEnd('/').substringAfterLast('/'),
             artist = artist,
             albumArtist = albumArtist,
             artists = artists,
-            year = rows.maxOf { it.year },
+            year = if (releaseDate > 0) releaseDate / 10000 else mediaYear,
+            releaseDate = releaseDate,
             addedAt = rows.maxOf { it.added },
             tracks = tracks
         )
     }.sortedBy { it.name.lowercase() }
+    dateReader.save()
+    return result
 }
 
 // ---------------- 정렬 / 그룹 ----------------
@@ -165,7 +183,7 @@ fun queryAlbums(context: Context, folder: String): List<Album> {
 fun sortAlbums(albums: List<Album>, sort: AlbumSort): List<Album> = when (sort) {
     AlbumSort.NAME -> albums.sortedWith(nameComparator<Album> { it.name })
     AlbumSort.RELEASE -> albums.sortedWith(
-        compareByDescending<Album> { it.year }.thenBy { it.name.lowercase() }
+        compareByDescending<Album> { it.releaseDate }.thenBy { it.name.lowercase() }
     )
     AlbumSort.ARTIST -> albums.sortedWith(
         compareBy<Album> { it.artist.lowercase() }.thenBy { it.name.lowercase() }
@@ -189,7 +207,7 @@ fun groupArtists(albums: List<Album>, byAlbumArtist: Boolean): List<ArtistGroup>
         ArtistGroup(
             name,
             list.sortedWith(
-                compareByDescending<Album> { it.year }.thenByDescending { it.addedAt }
+                compareByDescending<Album> { it.releaseDate }.thenByDescending { it.addedAt }
             )
         )
     }
@@ -202,7 +220,7 @@ fun sortArtists(groups: List<ArtistGroup>, sort: ArtistSort): List<ArtistGroup> 
     )
     ArtistSort.NAME -> groups.sortedWith(nameComparator<ArtistGroup> { it.name })
     ArtistSort.RELEASE -> groups.sortedWith(
-        compareByDescending<ArtistGroup> { g -> g.albums.maxOf { it.year } }
+        compareByDescending<ArtistGroup> { g -> g.albums.maxOf { it.releaseDate } }
             .thenBy { it.name.lowercase() }
     )
 }

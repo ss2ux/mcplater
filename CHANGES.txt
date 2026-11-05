@@ -27,3 +27,8 @@
    - 앱 시작 직후 ON_RESUME 으로 목록을 한 번 더 읽던 중복 제거 (첫 로드 전에는 건너뜀)
    - 복귀 검사의 LaunchedEffect 키를 resumeTick 하나로 (폴더/권한 변경 시 이중 조회 방지)
    - 지문(fingerprint)을 목록 조회 "전에" 찍도록 순서 변경 (조회 도중 생긴 변경을 놓치지 않음)
+
+10. 발매 순 정렬에 월/일 반영
+   - MediaStore YEAR 는 연도만 있어서 같은 해 앨범 순서가 뒤죽박죽이던 문제
+   - ReleaseDate.kt 신규: ID3v2(TDRC / TYER+TDAT / TDRL)에서 yyyyMMdd 를 직접 읽음 (곡 id+수정시각 기준 저장)
+   - Album.releaseDate 추가, 앨범/아티스트/좋아요 탭의 발매 순 정렬이 이 값을 사용

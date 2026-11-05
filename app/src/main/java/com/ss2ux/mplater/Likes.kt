@@ -245,7 +245,7 @@ fun LikedTab(
             )
             LikedSort.NAME -> list.sortedWith(nameComparator<Album> { it.name })
             LikedSort.RELEASE -> list.sortedWith(
-                compareByDescending<Album> { it.year }.thenBy { it.name.lowercase() }
+                compareByDescending<Album> { it.releaseDate }.thenBy { it.name.lowercase() }
             )
             LikedSort.RECENT -> list.sortedWith(
                 compareByDescending<Album> { it.addedAt }.thenBy { it.name.lowercase() }
@@ -266,7 +266,7 @@ fun LikedTab(
             )
             LikedSort.NAME -> list.sortedWith(nameComparator<LikedEntry> { it.track.title })
             LikedSort.RELEASE -> list.sortedWith(
-                compareByDescending<LikedEntry> { it.album.year }
+                compareByDescending<LikedEntry> { it.album.releaseDate }
                     .thenBy { it.album.name.lowercase() }.thenBy { it.index }
             )
             LikedSort.RECENT -> list.sortedWith(
