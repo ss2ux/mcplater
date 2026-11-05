@@ -63,6 +63,8 @@ import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
+import androidx.compose.ui.layout.onGloballyPositioned
+import androidx.compose.ui.layout.positionInParent
 import androidx.compose.ui.draw.drawWithContent
 import androidx.compose.ui.geometry.Size
 import androidx.compose.ui.graphics.Brush
@@ -97,8 +99,15 @@ fun LibraryTabs(
     onSelect: (Int) -> Unit
 ) {
     val colors = LocalAppColors.current
+    val scroll = rememberScrollState()
+    val tabX = remember { mutableMapOf<Int, Int>() }   // 탭 번호 -> 줄 안에서의 왼쪽 위치(px)
+    // 스와이프 등으로 선택 탭이 바뀌면, 화면 밖이었던 탭도 보이도록 스크롤
+    LaunchedEffect(selected) {
+        delay(60)
+        tabX[selected]?.let { scroll.animateScrollTo((it - 24).coerceAtLeast(0)) }
+    }
     Row(
-        modifier = Modifier.fillMaxWidth().horizontalScroll(rememberScrollState()),
+        modifier = Modifier.fillMaxWidth().horizontalScroll(scroll),
         verticalAlignment = Alignment.Bottom
     ) {
         order.forEach { i ->
@@ -121,6 +130,7 @@ fun LibraryTabs(
                 color = color,
                 maxLines = 1,
                 modifier = Modifier
+                    .onGloballyPositioned { tabX[i] = it.positionInParent().x.toInt() }
                     .clip(RoundedCornerShape(8.dp))
                     .clickable { onSelect(i) }
                     .padding(horizontal = 10.dp, vertical = 6.dp)

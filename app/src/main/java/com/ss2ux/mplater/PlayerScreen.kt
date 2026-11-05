@@ -844,7 +844,7 @@ private fun TrackListSheet(
 // 자막
 // ------------------------------------------------------------------
 
-/** 세로 화면의 앨범아트 아래 자막: 현재 줄 + 앞뒤 2줄. 누르면 전체 자막. 줄이 바뀔 때 부드럽게 위로 밀림 */
+/** 세로 화면의 앨범아트 아래 자막: 현재 줄 + 위 1줄 + 아래 3줄. 누르면 전체 자막. 줄이 바뀔 때 부드럽게 위로 밀림 */
 @OptIn(ExperimentalAnimationApi::class)
 @Composable
 fun MiniLyrics(
@@ -876,7 +876,7 @@ fun MiniLyrics(
                     modifier = Modifier.fillMaxWidth().verticalScroll(rememberScrollState()),
                     horizontalAlignment = Alignment.CenterHorizontally
                 ) {
-                    for (i in (c - 2)..(c + 2)) {
+                    for (i in (c - 1)..(c + 3)) {
                         val cue = cues.getOrNull(i)
                         val isCur = i == idx && active
                         Text(

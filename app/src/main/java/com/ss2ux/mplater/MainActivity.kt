@@ -16,6 +16,12 @@ import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.compose.setContent
 import androidx.activity.result.contract.ActivityResultContracts
 import androidx.compose.animation.AnimatedContent
+import androidx.compose.animation.AnimatedContentTransitionScope
+import androidx.compose.foundation.gestures.Orientation
+import androidx.compose.foundation.gestures.draggable
+import androidx.compose.foundation.gestures.rememberDraggableState
+import androidx.compose.ui.platform.LocalDensity
+import kotlin.math.abs
 import androidx.compose.animation.AnimatedVisibility
 import androidx.compose.animation.ExperimentalAnimationApi
 import androidx.compose.animation.core.tween
@@ -172,6 +178,9 @@ fun AppScreen(resumeTick: Int, themeIdx: Int, onTheme: (Int) -> Unit) {
     }
     var artistSortIdx by remember {
         mutableStateOf(prefs.getInt("artistSort", 1).coerceIn(0, ArtistSort.values().size - 1))
+    }
+    var likedSortIdx by remember {
+        mutableStateOf(prefs.getInt("likedSort", 0).coerceIn(0, LikedSort.values().size - 1))
     }
     var albumArtistSortIdx by remember {
         mutableStateOf(prefs.getInt("albumArtistSort", 1).coerceIn(0, ArtistSort.values().size - 1))
@@ -410,6 +419,37 @@ fun AppScreen(resumeTick: Int, themeIdx: Int, onTheme: (Int) -> Unit) {
         tab = lastTab
     }
 
+    // ---- 탭 좌우 스와이프: 앨범 상세/검색/아티스트 안쪽 화면이 아닌 "탭 목록" 화면에서만 ----
+    val swipeEnabled = tab != SEARCH_TAB && selectedArtist == null && selectedPath == null && !showPlayer
+    val swipeDensity = LocalDensity.current
+    val swipeSum = remember { floatArrayOf(0f) }
+    val swipeState = rememberDraggableState { d -> swipeSum[0] += d }
+    val swipeModifier = Modifier.draggable(
+        state = swipeState,
+        orientation = Orientation.Horizontal,
+        enabled = swipeEnabled,
+        onDragStarted = { swipeSum[0] = 0f },
+        onDragStopped = { velocity ->
+            val threshold = with(swipeDensity) { 72.dp.toPx() }
+            // 충분히 멀리 끌었거나, 빠르게 쓸었으면 이동. 왼쪽으로 밀면 다음 탭, 오른쪽으로 밀면 이전 탭
+            val dir = when {
+                abs(swipeSum[0]) >= threshold -> if (swipeSum[0] < 0f) 1 else -1
+                abs(velocity) > 1200f -> if (velocity < 0f) 1 else -1
+                else -> 0
+            }
+            if (dir != 0) {
+                val cur = tabOrder.indexOf(tab)
+                val next = cur + dir
+                if (cur >= 0 && next in tabOrder.indices) {
+                    tab = tabOrder[next]
+                    selectedArtist = null
+                    selectedPath = null
+                }
+            }
+            swipeSum[0] = 0f
+        }
+    )
+
     Box(modifier = Modifier.fillMaxSize()) {
         Column(modifier = Modifier.fillMaxSize().padding(horizontal = 16.dp)) {
             Row(
@@ -531,11 +571,25 @@ fun AppScreen(resumeTick: Int, themeIdx: Int, onTheme: (Int) -> Unit) {
             // ---- 본문: 화면이 바뀔 때 부드럽게 전환 ----
             AnimatedContent(
                 targetState = Screen(tab, selectedArtist, selectedPath),
-                modifier = Modifier.weight(1f).fillMaxWidth().padding(top = 8.dp),
+                modifier = Modifier.weight(1f).fillMaxWidth().padding(top = 8.dp).then(swipeModifier),
                 transitionSpec = {
-                    (fadeIn(tween(260, delayMillis = 90)) +
-                        scaleIn(initialScale = 0.96f, animationSpec = tween(260, delayMillis = 90))) togetherWith
-                        fadeOut(tween(90))
+                    val from = initialState
+                    val to = targetState
+                    val tabOnly = from.artist == null && from.album == null &&
+                        to.artist == null && to.album == null
+                    val fi = tabOrder.indexOf(from.tab)
+                    val ti = tabOrder.indexOf(to.tab)
+                    if (tabOnly && fi >= 0 && ti >= 0 && fi != ti) {
+                        // 탭끼리 이동: 탭 순서 방향대로 옆으로 밀려 들어옴 (스와이프/탭 누르기 모두)
+                        val dir = if (ti > fi) AnimatedContentTransitionScope.SlideDirection.Left
+                        else AnimatedContentTransitionScope.SlideDirection.Right
+                        (slideIntoContainer(dir, tween(280)) + fadeIn(tween(280))) togetherWith
+                            (slideOutOfContainer(dir, tween(280)) + fadeOut(tween(200)))
+                    } else {
+                        (fadeIn(tween(260, delayMillis = 90)) +
+                            scaleIn(initialScale = 0.96f, animationSpec = tween(260, delayMillis = 90))) togetherWith
+                            fadeOut(tween(90))
+                    }
                 },
                 label = "screen"
             ) { s ->
@@ -690,7 +744,12 @@ fun AppScreen(resumeTick: Int, themeIdx: Int, onTheme: (Int) -> Unit) {
                         onOpenAlbum = { selectedPath = it.path },
                         onPlayTrack = { a, i -> playAlbum(a, i) },
                         modifier = Modifier.fillMaxSize(),
-                        state = likedGridState
+                        state = likedGridState,
+                        sortIdx = likedSortIdx,
+                        onSortChange = { i ->
+                            likedSortIdx = i
+                            prefs.edit().putInt("likedSort", i).apply()
+                        }
                     )
                     // 7) 플레이리스트 탭
                     else -> PlaylistTab(

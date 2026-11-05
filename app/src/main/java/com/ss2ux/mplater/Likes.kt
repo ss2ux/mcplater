@@ -11,6 +11,7 @@ import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.aspectRatio
 import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.lazy.grid.GridCells
 import androidx.compose.foundation.lazy.grid.GridItemSpan
@@ -67,13 +68,22 @@ class LikeStore(context: Context) {
     var albumKeys by mutableStateOf<Set<String>>(emptySet())
         private set
 
+    /** 좋아요를 누른 시각(ms). 정렬(등록 순)에 사용 */
+    var trackTimes by mutableStateOf<Map<String, Long>>(emptyMap())
+        private set
+    var albumTimes by mutableStateOf<Map<String, Long>>(emptyMap())
+        private set
+
     /** 화면이 만들어진 뒤(LaunchedEffect)에 호출. DB 읽기는 IO, 상태 변경은 메인에서 한다 */
     suspend fun load() {
         try {
-            val t = kotlinx.coroutines.withContext(Dispatchers.IO) { dao.allTrackKeys().toSet() }
-            val a = kotlinx.coroutines.withContext(Dispatchers.IO) { dao.allAlbumKeys().toSet() }
-            trackKeys = trackKeys + t
-            albumKeys = albumKeys + a
+            val t = kotlinx.coroutines.withContext(Dispatchers.IO) { dao.allTracks() }
+            val a = kotlinx.coroutines.withContext(Dispatchers.IO) { dao.allAlbums() }
+            trackKeys = trackKeys + t.map { it.trackKey }
+            albumKeys = albumKeys + a.map { it.albumPath }
+            // 로딩 중에 새로 누른 것(이미 들어 있는 시각)이 우선
+            trackTimes = t.associate { it.trackKey to it.likedAt } + trackTimes
+            albumTimes = a.associate { it.albumPath to it.likedAt } + albumTimes
         } catch (e: Exception) {
             logStoreError(appCtx, "like-load", e)
         }
@@ -88,10 +98,12 @@ class LikeStore(context: Context) {
     fun toggleTrack(album: Album, track: Track) {
         val k = trackKey(album, track)
         val adding = k !in trackKeys
+        val now = System.currentTimeMillis()
         trackKeys = if (adding) trackKeys + k else trackKeys - k
+        trackTimes = if (adding) trackTimes + (k to now) else trackTimes - k
         scope.launch {
             try {
-                if (adding) dao.insertTrack(LikedTrackEntity(k)) else dao.deleteTrack(k)
+                if (adding) dao.insertTrack(LikedTrackEntity(k, now)) else dao.deleteTrack(k)
             } catch (e: Exception) {
                 logStoreError(appCtx, "like2", e)
             }
@@ -101,10 +113,12 @@ class LikeStore(context: Context) {
     fun toggleAlbum(album: Album) {
         val k = album.path
         val adding = k !in albumKeys
+        val now = System.currentTimeMillis()
         albumKeys = if (adding) albumKeys + k else albumKeys - k
+        albumTimes = if (adding) albumTimes + (k to now) else albumTimes - k
         scope.launch {
             try {
-                if (adding) dao.insertAlbum(LikedAlbumEntity(k)) else dao.deleteAlbum(k)
+                if (adding) dao.insertAlbum(LikedAlbumEntity(k, now)) else dao.deleteAlbum(k)
             } catch (e: Exception) {
                 logStoreError(appCtx, "like3", e)
             }
@@ -116,6 +130,7 @@ class LikeStore(context: Context) {
         if (keys.isEmpty()) return
         val list = keys.toList()
         trackKeys = trackKeys - list.toSet()
+        trackTimes = trackTimes - list.toSet()
         scope.launch {
             try {
                 for (k in list) dao.deleteTrack(k)
@@ -130,6 +145,7 @@ class LikeStore(context: Context) {
         if (keys.isEmpty()) return
         val list = keys.toList()
         albumKeys = albumKeys - list.toSet()
+        albumTimes = albumTimes - list.toSet()
         scope.launch {
             try {
                 for (k in list) dao.deleteAlbum(k)
@@ -141,6 +157,11 @@ class LikeStore(context: Context) {
 }
 
 private data class LikedEntry(val album: Album, val index: Int, val track: Track)
+
+/** 좋아요 탭 정렬. 등록 순 = 좋아요를 누른 날짜(최근 것이 위), 최근 추가 순 = 음악 파일이 추가된 날짜 */
+enum class LikedSort(val label: String) {
+    ADDED("등록 순"), NAME("이름 순"), RELEASE("발매 순"), RECENT("최근 추가 순")
+}
 
 /** 선택 모드 상단 줄: "N개 선택 / 전체 선택(해제) / 삭제 / 취소" (좋아요·플레이리스트 공용) */
 @Composable
@@ -208,20 +229,51 @@ fun LikedTab(
     onOpenAlbum: (Album) -> Unit,
     onPlayTrack: (Album, Int) -> Unit,
     modifier: Modifier = Modifier,
-    state: LazyGridState = rememberLazyGridState()
+    state: LazyGridState = rememberLazyGridState(),
+    sortIdx: Int = 0,
+    onSortChange: (Int) -> Unit = {}
 ) {
     val colors = LocalAppColors.current
-    val likedAlbums = remember(albums, likes.albumKeys) {
-        albums.filter { likes.isAlbumLiked(it) }
+    val scope = rememberCoroutineScope()
+    val sort = LikedSort.values()[sortIdx.coerceIn(0, LikedSort.values().size - 1)]
+    val likedAlbums = remember(albums, likes.albumKeys, likes.albumTimes, sort) {
+        val list = albums.filter { likes.isAlbumLiked(it) }
+        when (sort) {
+            LikedSort.ADDED -> list.sortedWith(
+                compareByDescending<Album> { likes.albumTimes[it.path] ?: 0L }
+                    .thenBy { it.name.lowercase() }
+            )
+            LikedSort.NAME -> list.sortedWith(nameComparator<Album> { it.name })
+            LikedSort.RELEASE -> list.sortedWith(
+                compareByDescending<Album> { it.year }.thenBy { it.name.lowercase() }
+            )
+            LikedSort.RECENT -> list.sortedWith(
+                compareByDescending<Album> { it.addedAt }.thenBy { it.name.lowercase() }
+            )
+        }
     }
-    val likedTracks = remember(albums, likes.trackKeys) {
+    val likedTracks = remember(albums, likes.trackKeys, likes.trackTimes, sort) {
         val list = ArrayList<LikedEntry>()
         for (a in albums) {
             a.tracks.forEachIndexed { i, t ->
                 if (likes.isTrackLiked(a, t)) list.add(LikedEntry(a, i, t))
             }
         }
-        list
+        when (sort) {
+            LikedSort.ADDED -> list.sortedWith(
+                compareByDescending<LikedEntry> { likes.trackTimes[likes.trackKey(it.album, it.track)] ?: 0L }
+                    .thenBy { it.track.title.lowercase() }
+            )
+            LikedSort.NAME -> list.sortedWith(nameComparator<LikedEntry> { it.track.title })
+            LikedSort.RELEASE -> list.sortedWith(
+                compareByDescending<LikedEntry> { it.album.year }
+                    .thenBy { it.album.name.lowercase() }.thenBy { it.index }
+            )
+            LikedSort.RECENT -> list.sortedWith(
+                compareByDescending<LikedEntry> { it.album.addedAt }
+                    .thenBy { it.album.name.lowercase() }.thenBy { it.index }
+            )
+        }
     }
 
     // ---- 선택 모드 상태 ----
@@ -281,8 +333,17 @@ fun LikedTab(
         } else {
             Row(
                 modifier = Modifier.fillMaxWidth(),
-                horizontalArrangement = Arrangement.End
+                verticalAlignment = Alignment.CenterVertically,
+                horizontalArrangement = Arrangement.SpaceBetween
             ) {
+                SortButton(
+                    currentLabel = sort.label,
+                    options = LikedSort.values().map { it.label },
+                    onSelect = { i ->
+                        onSortChange(i)
+                        scope.launch { state.scrollToItem(0) }   // 정렬을 바꾸면 맨 위부터
+                    }
+                )
                 TextButton(
                     onClick = { selectMode = true },
                     contentPadding = PaddingValues(horizontal = 8.dp)
