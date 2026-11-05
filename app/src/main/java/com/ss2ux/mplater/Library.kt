@@ -59,6 +59,33 @@ private fun mostCommon(list: List<String>): String? =
         .groupingBy { it }.eachCount()
         .maxByOrNull { it.value }?.key
 
+
+/**
+ * 폴더 아래 오디오의 (곡 수, 가장 최근 DATE_MODIFIED)만 조회한다 (태그 등은 읽지 않아 가벼움).
+ * 앱으로 돌아왔을 때 "목록을 다시 읽어야 하는지" 판별하는 지문으로 쓴다.
+ * 곡이 추가/삭제되거나 파일(태그)이 수정되면 값이 달라진다.
+ */
+fun mediaStoreFingerprint(context: Context, folder: String): Pair<Int, Long> {
+    val collection = MediaStore.Audio.Media.EXTERNAL_CONTENT_URI
+    val cols = arrayOf(
+        MediaStore.Audio.Media._ID,
+        MediaStore.Audio.Media.DATE_MODIFIED
+    )
+    val selection = "${MediaStore.Audio.Media.RELATIVE_PATH} LIKE ?"
+    val args = arrayOf("$folder%")
+    var count = 0
+    var maxMod = 0L
+    context.contentResolver.query(collection, cols, selection, args, null)?.use { c ->
+        val iMod = c.getColumnIndexOrThrow(MediaStore.Audio.Media.DATE_MODIFIED)
+        while (c.moveToNext()) {
+            count++
+            val m = c.getLong(iMod)
+            if (m > maxMod) maxMod = m
+        }
+    }
+    return Pair(count, maxMod)
+}
+
 fun queryAlbums(context: Context, folder: String): List<Album> {
     val collection = MediaStore.Audio.Media.EXTERNAL_CONTENT_URI
     // ALBUM_ARTIST 열은 Android 11(API 30)부터 있음

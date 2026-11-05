@@ -70,6 +70,9 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.platform.LocalContext
+import androidx.lifecycle.compose.LocalLifecycleOwner
+import androidx.lifecycle.Lifecycle
+import androidx.lifecycle.LifecycleEventObserver
 import androidx.compose.ui.platform.LocalFocusManager
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
@@ -101,6 +104,8 @@ fun AppScreen(themeIdx: Int, onTheme: (Int) -> Unit) {
     var folder by remember { mutableStateOf(prefs.getString("folder", null)) }
     var treeUri by remember { mutableStateOf(prefs.getString("treeUri", null)) }
     var albums by remember { mutableStateOf<List<Album>>(emptyList()) }
+    /** MediaStore 요약 (곡 수, max DATE_MODIFIED). 복귀 시 변경 여부 판별용 */
+    var lastFingerprint by remember { mutableStateOf<Pair<Int, Long>?>(null) }
     var permTick by remember { mutableStateOf(0) }
     var lastCrash by remember { mutableStateOf(prefs.getString("lastCrash", null)) }
     var menuOpen by remember { mutableStateOf(false) }
@@ -282,7 +287,11 @@ fun AppScreen(themeIdx: Int, onTheme: (Int) -> Unit) {
             permLauncher.launch(permission)
             return@LaunchedEffect
         }
+        lastFingerprint = null   // 다른 폴더의 지문과 비교되지 않도록 로드가 끝날 때까지 비워 둠
+        // 지문을 먼저 찍고 목록을 읽는다: 읽는 도중 변경이 생기면 다음 복귀 때 지문이 달라져 다시 읽게 됨
+        val fp = withContext(Dispatchers.IO) { mediaStoreFingerprint(context, f) }
         albums = withContext(Dispatchers.IO) { queryAlbums(context, f) }
+        lastFingerprint = fp
     }
 
     // ---- MediaStore 변경 자동 감지 ----
@@ -311,7 +320,34 @@ fun AppScreen(themeIdx: Int, onTheme: (Int) -> Unit) {
         val f = folder
         if (mediaTick == 0 || f == null) return@LaunchedEffect   // 처음 한 번은 위의 효과가 읽음
         if (context.checkSelfPermission(permission) != PackageManager.PERMISSION_GRANTED) return@LaunchedEffect
+        // fingerprint 동기화 (다음 복귀 시 불필요한 전체 조회 방지). 지문 먼저, 목록 나중
+        val fp = withContext(Dispatchers.IO) { mediaStoreFingerprint(context, f) }
         albums = withContext(Dispatchers.IO) { queryAlbums(context, f) }
+        lastFingerprint = fp
+    }
+
+    // ---- 복귀 시 가벼운 변경 여부만 확인 ----
+    // 전체 queryAlbums 대신 count+max(DATE_MODIFIED)만 보고, 다를 때만 목록을 다시 읽는다.
+    // ContentObserver가 백그라운드에서 놓친 변경(다른 앱이 MediaStore만 갱신한 경우 등)을 보완한다.
+    var resumeTick by remember { mutableStateOf(0) }
+    val lifecycleOwner = LocalLifecycleOwner.current
+    DisposableEffect(lifecycleOwner) {
+        val obs = LifecycleEventObserver { _, event ->
+            if (event == Lifecycle.Event.ON_RESUME) resumeTick++
+        }
+        lifecycleOwner.lifecycle.addObserver(obs)
+        onDispose { lifecycleOwner.lifecycle.removeObserver(obs) }
+    }
+    LaunchedEffect(resumeTick) {
+        if (resumeTick == 0) return@LaunchedEffect
+        val f = folder ?: return@LaunchedEffect
+        // 지문이 없다 = 아직 첫 로드 전(앱 시작 직후에도 ON_RESUME 이 한 번 오므로 여기서 또 읽지 않음)
+        val last = lastFingerprint ?: return@LaunchedEffect
+        if (context.checkSelfPermission(permission) != PackageManager.PERMISSION_GRANTED) return@LaunchedEffect
+        val fp = withContext(Dispatchers.IO) { mediaStoreFingerprint(context, f) }
+        if (fp == last) return@LaunchedEffect
+        albums = withContext(Dispatchers.IO) { queryAlbums(context, f) }
+        lastFingerprint = fp
     }
 
     // ---- 현재 곡이 바뀌면 자막 파일 찾아서 읽기 ----
@@ -384,8 +420,10 @@ fun AppScreen(themeIdx: Int, onTheme: (Int) -> Unit) {
             val known = HashSet<String>()
             for (a in albums) for (t in a.tracks) known.add(a.path + t.displayName)
             val r = withContext(Dispatchers.IO) { scanNewAudio(context, f, tu, known) }
+            val fp = withContext(Dispatchers.IO) { mediaStoreFingerprint(context, f) }
             val fresh = withContext(Dispatchers.IO) { queryAlbums(context, f) }
             albums = fresh
+            lastFingerprint = fp
             scanning = false
             val added = fresh.sumOf { it.tracks.size } - before
             val msg = when {
