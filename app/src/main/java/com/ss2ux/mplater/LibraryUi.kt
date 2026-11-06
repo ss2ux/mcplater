@@ -195,6 +195,18 @@ private fun rememberFadeIn(key: Any?): Animatable<Float, androidx.compose.animat
     return anim
 }
 
+/** 이 앨범의 앨범아트 캐시만 지우고 새로 읽게 함 (태그 편집기로 아트를 바꾼 뒤 사용) */
+internal fun refreshAlbumArt(
+    scope: kotlinx.coroutines.CoroutineScope,
+    context: android.content.Context,
+    album: Album
+) {
+    scope.launch {
+        ArtRefresh.refresh(context, album)
+        android.widget.Toast.makeText(context, "앨범아트를 갱신했어요", android.widget.Toast.LENGTH_SHORT).show()
+    }
+}
+
 /** 앨범 카드 그리드 (정렬이 바뀌면 카드가 부드럽게 자리를 옮김) */
 @OptIn(ExperimentalFoundationApi::class)
 @Composable
@@ -210,6 +222,8 @@ fun AlbumGrid(
     val colors = LocalAppColors.current
     val scope = rememberCoroutineScope()
     val fade = rememberFadeIn(fadeKey)
+    val ctx = LocalContext.current
+    var menuPath by remember { mutableStateOf<String?>(null) }   // 길게 눌러 메뉴가 열린 앨범
     val firstIdx = remember(albums, showIndex) {
         if (showIndex) firstIndexByLabel(albums.map { it.name }) else LinkedHashMap<String, Int>()
     }
@@ -234,9 +248,24 @@ fun AlbumGrid(
             items(albums, key = { it.path }) { album ->
                 Column(
                     modifier = Modifier
-                        .clickable { onClick(album) }
+                        .combinedClickable(
+                            onClick = { onClick(album) },
+                            onLongClick = { menuPath = album.path }
+                        )
                 ) {
                     AlbumArt(album, Modifier.fillMaxWidth().aspectRatio(1f))
+                    DropdownMenu(
+                        expanded = menuPath == album.path,
+                        onDismissRequest = { menuPath = null }
+                    ) {
+                        DropdownMenuItem(
+                            text = { Text("앨범아트 갱신") },
+                            onClick = {
+                                menuPath = null
+                                refreshAlbumArt(scope, ctx, album)
+                            }
+                        )
+                    }
                     Text(
                         album.name, fontWeight = FontWeight.Bold, fontSize = 14.sp,
                         maxLines = 1, overflow = TextOverflow.Ellipsis,
@@ -350,17 +379,32 @@ fun AlbumDetail(
     modifier: Modifier = Modifier
 ) {
     val colors = LocalAppColors.current
+    val ctx = LocalContext.current
+    val scope = rememberCoroutineScope()
+    var artMenu by remember { mutableStateOf(false) }
     LazyColumn(modifier = modifier.fillMaxSize()) {
         item {
             Column(modifier = Modifier.fillMaxWidth().padding(bottom = 8.dp)) {
                 Box(modifier = Modifier.fillMaxWidth(), contentAlignment = Alignment.Center) {
-                    AlbumArt(
-                        album,
-                        Modifier
+                    // 앨범아트를 길게 누르면 "앨범아트 갱신"
+                    Box(
+                        modifier = Modifier
                             .fillMaxWidth(0.62f)
                             .widthIn(max = 260.dp)
                             .aspectRatio(1f)
-                    )
+                            .combinedClickable(onClick = {}, onLongClick = { artMenu = true })
+                    ) {
+                        AlbumArt(album, Modifier.fillMaxSize())
+                        DropdownMenu(expanded = artMenu, onDismissRequest = { artMenu = false }) {
+                            DropdownMenuItem(
+                                text = { Text("앨범아트 갱신") },
+                                onClick = {
+                                    artMenu = false
+                                    refreshAlbumArt(scope, ctx, album)
+                                }
+                            )
+                        }
+                    }
                 }
                 Row(
                     modifier = Modifier.fillMaxWidth().padding(top = 12.dp),
@@ -622,8 +666,9 @@ fun AlbumArt(album: Album, modifier: Modifier = Modifier) {
     val context = LocalContext.current
     val colors = LocalAppColors.current
     // 앨범이 바뀌면(예: 대표 앨범을 다른 것으로 고름) 이전 이미지를 버리고 새 앨범의 이미지를 다시 읽음
-    var bmp by remember(album.path) { mutableStateOf<Bitmap?>(ArtCache.get(album.path)) }
-    LaunchedEffect(album.path) {
+    val artVer = ArtRefresh.versionOf(album.path)   // "앨범아트 갱신"을 누르면 올라감
+    var bmp by remember(album.path, artVer) { mutableStateOf<Bitmap?>(ArtCache.get(album.path)) }
+    LaunchedEffect(album.path, artVer) {
         if (bmp == null) {
             bmp = withContext(Dispatchers.IO) { loadArt(context, album) }
         }

@@ -32,3 +32,9 @@
    - MediaStore YEAR 는 연도만 있어서 같은 해 앨범 순서가 뒤죽박죽이던 문제
    - ReleaseDate.kt 신규: ID3v2(TDRC / TYER+TDAT / TDRL)에서 yyyyMMdd 를 직접 읽음 (곡 id+수정시각 기준 저장)
    - Album.releaseDate 추가, 앨범/아티스트/좋아요 탭의 발매 순 정렬이 이 값을 사용
+
+11. 앨범아트 갱신 (길게 누르기)
+   - 태그 편집기로 아트를 바꿔도 캐시 때문에 옛 그림이 남던 문제
+   - 앨범 카드(앨범/검색/아티스트·장르 안) 또는 앨범 상세의 큰 아트를 길게 누르면 "앨범아트 갱신"
+   - 그 앨범 곡들의 디스크/메모리 캐시만 지우고 목록·상세·미니/재생 화면이 새로 읽음 (전체 재스캔 없음)
+   - ArtRefresh(Library.kt), ArtDiskCache.invalidate 추가

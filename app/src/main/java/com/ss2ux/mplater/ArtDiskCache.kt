@@ -63,6 +63,23 @@ object ArtDiskCache {
         return bmp
     }
 
+    /** 해당 곡들의 캐시(모든 크기, "아트 없음" 표시 포함)를 지움. 다음에 보일 때 곡 파일에서 새로 읽음 */
+    fun invalidate(ctx: Context, trackIds: List<Long>) {
+        val d = dir(ctx)
+        val prefixes = trackIds.map { "t${it}_" }.toHashSet()
+        val files = d.listFiles() ?: return
+        var removed = 0L
+        for (f in files) {
+            val n = f.name
+            val us = n.indexOf('_')
+            if (us > 0 && n.substring(0, us + 1) in prefixes) {
+                val len = f.length()
+                if (f.delete()) removed += len
+            }
+        }
+        synchronized(lock) { if (approxBytes >= 0) approxBytes = (approxBytes - removed).coerceAtLeast(0) }
+    }
+
     private fun save(file: File, bmp: Bitmap) {
         try {
             val tmp = File(file.parentFile, file.name + ".tmp")

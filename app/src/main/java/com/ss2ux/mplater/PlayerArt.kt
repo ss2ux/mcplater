@@ -30,7 +30,8 @@ import kotlinx.coroutines.withContext
 @Composable
 internal fun rememberCover(album: Album?, track: Track?): Bitmap? {
     val context = LocalContext.current
-    val bmp by produceState<Bitmap?>(null, track?.id) {
+    val artVer = ArtRefresh.versionOf(album?.path)   // 앨범아트 갱신 시 다시 읽기
+    val bmp by produceState<Bitmap?>(null, track?.id, artVer) {
         value = withContext(Dispatchers.IO) {
             var b: Bitmap? = null
             if (track != null) {

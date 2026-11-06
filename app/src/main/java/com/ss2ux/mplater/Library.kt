@@ -46,6 +46,28 @@ object ArtCache {
     private val cache = LruCache<String, Bitmap>(60)
     fun get(key: String): Bitmap? = cache.get(key)
     fun put(key: String, bmp: Bitmap) { cache.put(key, bmp) }
+    fun remove(key: String) { cache.remove(key) }
+}
+
+/**
+ * 앨범 하나의 앨범아트만 다시 읽게 하는 장치.
+ * 태그 편집기로 아트를 바꿔도 앱이 캐시(메모리/디스크)를 쓰고 있어 옛 그림이 남는데,
+ * 길게 눌러 "앨범아트 갱신"을 고르면 그 앨범의 캐시만 지우고 화면(목록/상세/플레이어)이 새로 읽음.
+ */
+object ArtRefresh {
+    private val versions = androidx.compose.runtime.mutableStateMapOf<String, Int>()
+
+    /** 화면에서 읽어 두면, 해당 앨범이 갱신될 때 자동으로 다시 그려짐 */
+    fun versionOf(path: String?): Int = if (path == null) 0 else (versions[path] ?: 0)
+
+    /** 백그라운드에서 호출 (디스크 파일 삭제). 끝나면 버전을 올려 화면이 다시 읽게 함 */
+    suspend fun refresh(context: Context, album: Album) {
+        kotlinx.coroutines.withContext(kotlinx.coroutines.Dispatchers.IO) {
+            ArtDiskCache.invalidate(context, album.tracks.map { it.id })
+            ArtCache.remove(album.path)
+        }
+        versions[album.path] = (versions[album.path] ?: 0) + 1
+    }
 }
 
 private class Row(
