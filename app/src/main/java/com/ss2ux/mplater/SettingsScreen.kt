@@ -150,7 +150,7 @@ fun SettingsScreen(
                 "유선·블루투스 헤드셋 등이 연결되거나 끊길 때 재생을 멈춥니다.",
                 fontSize = 12.sp,
                 color = colors.textSecondary,
-                modifier = Modifier.padding(horizontal = 12.dp, bottom = 8.dp)
+                modifier = Modifier.padding(start = 12.dp, top = 0.dp, end = 12.dp, bottom = 8.dp)
             )
             SettingsSwitch(
                 label = "연결 후 이어서 재생",
@@ -164,7 +164,7 @@ fun SettingsScreen(
                 "외부 기기가 연결되면 재생을 다시 시작합니다. (위 일시정지와 함께 켜면 연결 시에는 재생이 우선됩니다.)",
                 fontSize = 12.sp,
                 color = colors.textSecondary,
-                modifier = Modifier.padding(horizontal = 12.dp, bottom = 4.dp)
+                modifier = Modifier.padding(start = 12.dp, top = 0.dp, end = 12.dp, bottom = 4.dp)
             )
 
             HorizontalDivider(modifier = Modifier.padding(vertical = 12.dp), color = colors.textSecondary.copy(alpha = 0.3f))
