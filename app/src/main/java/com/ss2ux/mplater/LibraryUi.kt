@@ -1,6 +1,10 @@
 package com.ss2ux.mplater
 
+import android.content.ClipData
+import android.content.ClipboardManager
+import android.content.Context
 import android.graphics.Bitmap
+import android.widget.Toast
 import androidx.compose.animation.Crossfade
 import androidx.compose.animation.animateColorAsState
 import androidx.compose.animation.core.Animatable
@@ -363,6 +367,19 @@ fun ArtistGrid(
     }
 }
 
+
+/** 앨범 제목/경로에서 RJ 코드(예: RJ123456) 추출 */
+fun extractRjCode(album: Album?): String? {
+    if (album == null) return null
+    val candidates = listOf(album.name, album.path)
+    val re = Regex("""[Rr][Jj]\d{5,}""")
+    for (s in candidates) {
+        val m = re.find(s)
+        if (m != null) return m.value.uppercase()
+    }
+    return null
+}
+
 /**
  * 앨범 상세: 가운데 큰 앨범아트 + 아래에 앨범명/아티스트(길면 흘러감) + 하트(앨범 좋아요) + ＋(플레이리스트에 담기),
  * 그 아래 곡 목록. 머리 부분은 곡 목록과 함께 스크롤됨.
@@ -382,17 +399,26 @@ fun AlbumDetail(
     val ctx = LocalContext.current
     val scope = rememberCoroutineScope()
     var artMenu by remember { mutableStateOf(false) }
+    var showRjButton by remember { mutableStateOf(false) }
+    // 다른 앨범으로 바뀌면 RJ 버튼 숨김
+    LaunchedEffect(album.path) { showRjButton = false }
+    val rjCode = remember(album.path, album.name) { extractRjCode(album) }
     LazyColumn(modifier = modifier.fillMaxSize()) {
         item {
             Column(modifier = Modifier.fillMaxWidth().padding(bottom = 8.dp)) {
                 Box(modifier = Modifier.fillMaxWidth(), contentAlignment = Alignment.Center) {
-                    // 앨범아트를 길게 누르면 "앨범아트 갱신"
+                    // 1회 탭: RJ 있으면 복사 버튼 표시 / 길게 누르면 "앨범아트 갱신"
                     Box(
                         modifier = Modifier
                             .fillMaxWidth(0.62f)
                             .widthIn(max = 260.dp)
                             .aspectRatio(1f)
-                            .combinedClickable(onClick = {}, onLongClick = { artMenu = true })
+                            .combinedClickable(
+                                onClick = {
+                                    if (rjCode != null) showRjButton = !showRjButton
+                                },
+                                onLongClick = { artMenu = true }
+                            )
                     ) {
                         AlbumArt(album, Modifier.fillMaxSize())
                         DropdownMenu(expanded = artMenu, onDismissRequest = { artMenu = false }) {
@@ -402,6 +428,27 @@ fun AlbumDetail(
                                     artMenu = false
                                     refreshAlbumArt(scope, ctx, album)
                                 }
+                            )
+                        }
+                    }
+                }
+                if (showRjButton && rjCode != null) {
+                    Box(
+                        modifier = Modifier.fillMaxWidth().padding(top = 4.dp),
+                        contentAlignment = Alignment.Center
+                    ) {
+                        TextButton(
+                            onClick = {
+                                val cm = ctx.getSystemService(Context.CLIPBOARD_SERVICE) as ClipboardManager
+                                cm.setPrimaryClip(ClipData.newPlainText("RJ", rjCode))
+                                Toast.makeText(ctx, "RJ 복사됨: $rjCode", Toast.LENGTH_SHORT).show()
+                                showRjButton = false
+                            }
+                        ) {
+                            Text(
+                                "RJ 복사하기 ($rjCode)",
+                                fontWeight = FontWeight.Bold,
+                                color = colors.textPrimary
                             )
                         }
                     }
