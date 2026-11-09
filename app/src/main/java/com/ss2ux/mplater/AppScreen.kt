@@ -89,7 +89,12 @@ import kotlinx.coroutines.withContext
 
 @OptIn(ExperimentalAnimationApi::class)
 @Composable
-fun AppScreen(themeIdx: Int, onTheme: (Int) -> Unit) {
+fun AppScreen(
+    themeIdx: Int,
+    onTheme: (Int) -> Unit,
+    pendingOpenUri: android.net.Uri? = null,
+    onPendingOpenConsumed: () -> Unit = {}
+) {
     val context = LocalContext.current
     val colors = LocalAppColors.current
     val focusManager = LocalFocusManager.current
@@ -219,6 +224,86 @@ fun AppScreen(themeIdx: Int, onTheme: (Int) -> Unit) {
         playEntries(album.tracks.map { t -> PlayEntry(album, t) }, index)
     }
 
+    /** 파일 앱에서 연 음원을 재생. MediaStore에 있으면 그 트랙으로, 없으면 Uri 직접 재생 */
+    fun playExternalUri(uri: Uri) {
+        val c = controller ?: return
+        val ctx = context
+        // MediaStore 에서 동일 Uri / id 검색
+        var mediaId: String? = null
+        var title = "외부 파일"
+        var artist = ""
+        try {
+            val idStr = uri.lastPathSegment
+            if (uri.authority?.contains("media") == true && idStr != null && idStr.all { it.isDigit() }) {
+                mediaId = idStr
+                ctx.contentResolver.query(
+                    uri,
+                    arrayOf(
+                        MediaStore.Audio.Media.TITLE,
+                        MediaStore.Audio.Media.ARTIST,
+                        MediaStore.Audio.Media.DISPLAY_NAME
+                    ),
+                    null, null, null
+                )?.use { cur ->
+                    if (cur.moveToFirst()) {
+                        title = cur.getString(0)?.takeIf { it.isNotBlank() }
+                            ?: cur.getString(2)?.substringBeforeLast('.') ?: title
+                        artist = cur.getString(1) ?: ""
+                    }
+                }
+            } else {
+                // content Uri 로 MediaStore 조회 시도
+                ctx.contentResolver.query(
+                    uri,
+                    arrayOf(
+                        MediaStore.Audio.Media._ID,
+                        MediaStore.Audio.Media.TITLE,
+                        MediaStore.Audio.Media.ARTIST,
+                        MediaStore.Audio.Media.DISPLAY_NAME
+                    ),
+                    null, null, null
+                )?.use { cur ->
+                    if (cur.moveToFirst()) {
+                        mediaId = cur.getLong(0).toString()
+                        title = cur.getString(1)?.takeIf { it.isNotBlank() }
+                            ?: cur.getString(3)?.substringBeforeLast('.') ?: title
+                        artist = cur.getString(2) ?: ""
+                    }
+                }
+            }
+        } catch (_: Exception) {
+        }
+        if (mediaId == null) {
+            // 라이브러리에 없는 파일: Uri 로 직접 재생
+            mediaId = "ext:" + uri.toString().hashCode()
+            val name = uri.lastPathSegment?.substringAfterLast('/')?.substringBeforeLast('.')
+            if (!name.isNullOrBlank()) title = name
+        }
+        val item = MediaItem.Builder()
+            .setMediaId(mediaId!!)
+            .setUri(uri)
+            .setMediaMetadata(
+                MediaMetadata.Builder()
+                    .setTitle(title)
+                    .setArtist(artist)
+                    .build()
+            )
+            .build()
+        c.setMediaItems(listOf(item), 0, 0L)
+        c.prepare()
+        c.play()
+        showPlayer = true
+    }
+
+    // 파일 앱에서 연 Uri 처리
+    LaunchedEffect(pendingOpenUri, controller) {
+        val uri = pendingOpenUri
+        if (uri != null && controller != null) {
+            playExternalUri(uri)
+            onPendingOpenConsumed()
+        }
+    }
+
     // ---- 권한 ----
     val permission = if (Build.VERSION.SDK_INT >= 33)
         Manifest.permission.READ_MEDIA_AUDIO else Manifest.permission.READ_EXTERNAL_STORAGE
@@ -296,7 +381,7 @@ fun AppScreen(themeIdx: Int, onTheme: (Int) -> Unit) {
 
     // ---- MediaStore 변경 자동 감지 ----
     // tageditor로 태그를 저장하거나(저장 후 MediaStore 갱신을 요청함), 새 파일이 등록되면 안드로이드가
-    // 알려 준다. 그때만(여러 번 연달아 오면 1초 모아서 한 번) 목록을 다시 읽는다.
+    // 알려 준다. 그때만(여러 번 연달아 오면 0.4초 모아서 한 번) 목록을 다시 읽는다.
     // 앱이 화면에 없을 때는 compose가 멈춰 있어서, 돌아온 뒤에 한 번만 다시 읽게 된다.
     var mediaTick by remember { mutableStateOf(0) }
     DisposableEffect(Unit) {
@@ -305,7 +390,7 @@ fun AppScreen(themeIdx: Int, onTheme: (Int) -> Unit) {
         val observer = object : ContentObserver(handler) {
             override fun onChange(selfChange: Boolean) {
                 handler.removeCallbacks(fire)
-                handler.postDelayed(fire, 1000)
+                handler.postDelayed(fire, 400)
             }
         }
         context.contentResolver.registerContentObserver(

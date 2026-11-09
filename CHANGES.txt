@@ -38,3 +38,17 @@
    - 앨범 카드(앨범/검색/아티스트·장르 안) 또는 앨범 상세의 큰 아트를 길게 누르면 "앨범아트 갱신"
    - 그 앨범 곡들의 디스크/메모리 캐시만 지우고 목록·상세·미니/재생 화면이 새로 읽음 (전체 재스캔 없음)
    - ArtRefresh(Library.kt), ArtDiskCache.invalidate 추가
+
+12. (이번) 파일 앱에서 음원 직접 열기
+   - AndroidManifest VIEW intent-filter: audio/*, mp3/wav/flac/m4a
+   - MainActivity singleTop + onNewIntent, pendingOpenUri → AppScreen 재생
+
+13. MediaStore ContentObserver debounce 1초 → 0.4초 (폴더 이동 후 목록 갱신 체감 개선)
+
+14. 외부 오디오 장치(블루투스 등) 추가/제거 시 자동 일시정지
+   - PlaybackService AudioDeviceCallback + 기존 setHandleAudioBecomingNoisy
+
+15. 재생 화면 UI
+   - 세로: 상단 닫기 화살표 / 「전체 자막」버튼 제거 (쓸어내려 닫기, 미니가사 탭으로 전체 자막)
+   - 앨범아트 크기 0.88 → 0.96
+   - 앨범아트 1회 탭 → RJ 코드가 있으면 「RJ 복사하기」버튼 표시, 누르면 클립보드 복사

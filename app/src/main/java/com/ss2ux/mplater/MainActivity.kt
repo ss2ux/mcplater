@@ -1,6 +1,8 @@
 package com.ss2ux.mplater
 
 import android.content.Context
+import android.content.Intent
+import android.net.Uri
 import android.os.Bundle
 import androidx.activity.ComponentActivity
 import androidx.activity.compose.setContent
@@ -13,6 +15,11 @@ import androidx.compose.runtime.setValue
 import androidx.compose.ui.Modifier
 
 class MainActivity : ComponentActivity() {
+
+    /** 파일 앱에서 연 음원 Uri. Compose 쪽에서 소비 후 null로 돌림 */
+    var pendingOpenUri by mutableStateOf<Uri?>(null)
+        private set
+
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
         // 앱이 죽으면 오류 내용을 저장해 두었다가 다음 실행 때 화면에 보여줌
@@ -27,6 +34,7 @@ class MainActivity : ComponentActivity() {
             }
             oldHandler?.uncaughtException(t, e)
         }
+        handleIncomingIntent(intent)
         setContent {
             // 테마 선택값은 저장해 두었다가 다음 실행에도 유지 (처음에는 블랙)
             var themeIdx by remember {
@@ -39,11 +47,32 @@ class MainActivity : ComponentActivity() {
                     modifier = Modifier.fillMaxSize(),
                     color = LocalAppColors.current.background
                 ) {
-                    AppScreen(themeIdx) { i ->
-                        themeIdx = i
-                        crashPrefs.edit().putInt("theme", i).apply()
-                    }
+                    AppScreen(
+                        themeIdx = themeIdx,
+                        onTheme = { i ->
+                            themeIdx = i
+                            crashPrefs.edit().putInt("theme", i).apply()
+                        },
+                        pendingOpenUri = pendingOpenUri,
+                        onPendingOpenConsumed = { pendingOpenUri = null }
+                    )
                 }
+            }
+        }
+    }
+
+    override fun onNewIntent(intent: Intent) {
+        super.onNewIntent(intent)
+        setIntent(intent)
+        handleIncomingIntent(intent)
+    }
+
+    private fun handleIncomingIntent(intent: Intent?) {
+        if (intent == null) return
+        if (intent.action == Intent.ACTION_VIEW) {
+            val uri = intent.data
+            if (uri != null) {
+                pendingOpenUri = uri
             }
         }
     }

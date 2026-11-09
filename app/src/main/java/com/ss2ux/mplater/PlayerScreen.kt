@@ -1,6 +1,8 @@
 package com.ss2ux.mplater
 
 import android.content.Context
+import android.content.ClipData
+import android.content.ClipboardManager
 import android.content.res.Configuration
 import android.media.AudioManager
 import android.graphics.Bitmap
@@ -137,6 +139,19 @@ import kotlinx.coroutines.withContext
 
 // 재생 화면은 테마와 상관없이 어두운 그라데이션 위에 흰 글씨
 
+
+/** 앨범 제목/경로에서 RJ 코드(예: RJ123456) 추출 */
+internal fun extractRjCode(album: Album?): String? {
+    if (album == null) return null
+    val candidates = listOf(album.name, album.path)
+    val re = Regex("""[Rr][Jj]\d{5,}""")
+    for (s in candidates) {
+        val m = re.find(s)
+        if (m != null) return m.value.uppercase()
+    }
+    return null
+}
+
 @OptIn(ExperimentalAnimationApi::class, ExperimentalFoundationApi::class)
 @Composable
 fun PlayerScreen(
@@ -159,9 +174,12 @@ fun PlayerScreen(
     val context = LocalContext.current
     val landscape = LocalConfiguration.current.orientation == Configuration.ORIENTATION_LANDSCAPE
     var fullLyrics by rememberSaveable { mutableStateOf(false) }
+    var showRjButton by remember { mutableStateOf(false) }
     var showTrackList by rememberSaveable { mutableStateOf(false) }
     var positionMs by remember { mutableStateOf(0L) }
     var durationMs by remember { mutableStateOf(track?.durationMs ?: 0L) }
+    // 곡이 바뀌면 RJ 버튼 숨김
+    LaunchedEffect(track?.id) { showRjButton = false }
     // 재생 바를 끄는 동안의 위치 (자막이 이 위치를 따라가도록). 끄지 않을 때는 null
     var scrubMs by remember { mutableStateOf<Long?>(null) }
 
@@ -360,15 +378,16 @@ fun PlayerScreen(
                     modifier = Modifier.fillMaxSize().padding(horizontal = 24.dp),
                     horizontalAlignment = Alignment.CenterHorizontally
                 ) {
-                    Row(
-                        modifier = Modifier.fillMaxWidth(),
-                        verticalAlignment = Alignment.CenterVertically,
-                        horizontalArrangement = Arrangement.SpaceBetween
-                    ) {
-                        PlayerIcon(Icons.Filled.KeyboardArrowDown, "닫기", size = 32.dp, onClick = onClose)
-                        if (cues.isNotEmpty()) {
-                            TextButton(onClick = { fullLyrics = !fullLyrics }) {
-                                Text(if (fullLyrics) "앨범아트 보기" else "전체 자막", color = PWhite)
+                    // 상단 닫기 화살표 / 전체 자막 버튼 제거 — 아래로 쓸어내려 닫기
+                    // 전체 자막은 미니 가사 영역 탭 또는 아래 버튼으로 전환
+                    Spacer(Modifier.height(8.dp))
+                    if (fullLyrics && cues.isNotEmpty()) {
+                        Row(
+                            modifier = Modifier.fillMaxWidth().padding(top = 4.dp),
+                            horizontalArrangement = Arrangement.End
+                        ) {
+                            TextButton(onClick = { fullLyrics = false }) {
+                                Text("앨범아트 보기", color = PWhite)
                             }
                         }
                     }
@@ -420,20 +439,43 @@ fun PlayerScreen(
                                 BigArt(
                                     cover, track?.title,
                                     Modifier
-                                        .fillMaxWidth(0.88f)
+                                        .fillMaxWidth(0.96f)
                                         .aspectRatio(1f)
-                                        .clickable(enabled = cues.isNotEmpty()) { fullLyrics = true }
+                                        .clickable {
+                                            // 앨범아트 1회 탭 → RJ 복사 버튼 표시 토글
+                                            val rj = extractRjCode(album)
+                                            if (rj != null) {
+                                                showRjButton = !showRjButton
+                                            } else if (cues.isNotEmpty()) {
+                                                fullLyrics = true
+                                            }
+                                        }
                                 )
+                                if (showRjButton) {
+                                    val rj = extractRjCode(album)
+                                    if (rj != null) {
+                                        TextButton(
+                                            onClick = {
+                                                val cm = context.getSystemService(Context.CLIPBOARD_SERVICE) as ClipboardManager
+                                                cm.setPrimaryClip(ClipData.newPlainText("RJ", rj))
+                                                Toast.makeText(context, "RJ 복사됨: $rj", Toast.LENGTH_SHORT).show()
+                                                showRjButton = false
+                                            }
+                                        ) {
+                                            Text("RJ 복사하기 ($rj)", color = PWhite, fontWeight = FontWeight.Bold)
+                                        }
+                                    }
+                                }
                                 Text(
                                     title, fontSize = 20.sp, fontWeight = FontWeight.Bold,
                                     color = PWhite, maxLines = 1, softWrap = false,
                                     textAlign = TextAlign.Center,
-                                    modifier = Modifier.fillMaxWidth().padding(top = 16.dp).basicMarquee(
+                                    modifier = Modifier.fillMaxWidth().padding(top = if (showRjButton) 4.dp else 12.dp).basicMarquee(
                                         iterations = Int.MAX_VALUE, delayMillis = 1500, velocity = 40.dp
                                     )
                                 )
                                 // 작가란은 없애고 같은 높이의 빈 공간만 둠
-                                Spacer(Modifier.height(20.dp))
+                                Spacer(Modifier.height(12.dp))
                                 MiniLyrics(
                                     cues, idx, active, subtitleStatus,
                                     Modifier.weight(1f).fillMaxWidth()
