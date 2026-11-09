@@ -25,22 +25,28 @@ class PlaybackService : MediaSessionService() {
             .build()
         val player = ExoPlayer.Builder(this)
             .setAudioAttributes(attrs, true)
-            .setHandleAudioBecomingNoisy(true)  // 유선/BT 끊김(noisy) 시 자동 일시정지
+            .setHandleAudioBecomingNoisy(true)  // 끊김(noisy) 시 ExoPlayer 기본 일시정지
             .build()
         session = MediaSession.Builder(this, player).build()
 
-        // 외부 출력 장치(블루투스 등) 추가·제거 시에도 자동 일시정지
         if (Build.VERSION.SDK_INT >= 23) {
             val am = getSystemService(AUDIO_SERVICE) as AudioManager
             val cb = object : AudioDeviceCallback() {
                 override fun onAudioDevicesAdded(addedDevices: Array<out AudioDeviceInfo>) {
-                    if (addedDevices.any { isExternalSink(it) }) {
-                        pauseIfPlaying()
+                    if (!addedDevices.any { isExternalSink(it) }) return
+                    val prefs = getSharedPreferences("prefs", MODE_PRIVATE)
+                    val resume = prefsBtResumeOnConnect(prefs)
+                    val pause = prefsBtPauseOnChange(prefs)
+                    when {
+                        resume -> playIfReady()
+                        pause -> pauseIfPlaying()
                     }
                 }
 
                 override fun onAudioDevicesRemoved(removedDevices: Array<out AudioDeviceInfo>) {
-                    if (removedDevices.any { isExternalSink(it) }) {
+                    if (!removedDevices.any { isExternalSink(it) }) return
+                    val prefs = getSharedPreferences("prefs", MODE_PRIVATE)
+                    if (prefsBtPauseOnChange(prefs)) {
                         pauseIfPlaying()
                     }
                 }
@@ -63,7 +69,6 @@ class PlaybackService : MediaSessionService() {
             AudioDeviceInfo.TYPE_LINE_ANALOG,
             AudioDeviceInfo.TYPE_LINE_DIGITAL -> true
             else -> {
-                // API 31+ TYPE_BLE_HEADSET / SPEAKER 등
                 if (Build.VERSION.SDK_INT >= 31) {
                     info.type == AudioDeviceInfo.TYPE_BLE_HEADSET ||
                         info.type == AudioDeviceInfo.TYPE_BLE_SPEAKER
@@ -79,17 +84,21 @@ class PlaybackService : MediaSessionService() {
         }
     }
 
+    private fun playIfReady() {
+        val p = session?.player ?: return
+        if (p.mediaItemCount > 0) {
+            p.play()
+        }
+    }
+
     override fun onGetSession(controllerInfo: MediaSession.ControllerInfo): MediaSession? = session
 
-    // 최근 앱 목록에서 앱을 밀어 닫았을 때
     override fun onTaskRemoved(rootIntent: Intent?) {
         val player = session?.player
         if (player == null || !player.playWhenReady) {
-            // 재생 중이 아니면 완전히 종료
             player?.pause()
             stopSelf()
         }
-        // 재생 중이면 그대로 계속 재생
     }
 
     override fun onDestroy() {

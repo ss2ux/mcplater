@@ -46,6 +46,7 @@ import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.text.selection.SelectionContainer
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.filled.MoreVert
+import androidx.compose.material.icons.filled.Settings
 import androidx.compose.material.icons.filled.Search
 import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.DropdownMenu
@@ -113,9 +114,13 @@ fun AppScreen(
     var lastFingerprint by remember { mutableStateOf<Pair<Int, Long>?>(null) }
     var permTick by remember { mutableStateOf(0) }
     var lastCrash by remember { mutableStateOf(prefs.getString("lastCrash", null)) }
-    var menuOpen by remember { mutableStateOf(false) }
+    var showSettings by remember { mutableStateOf(false) }
     var orderDialog by remember { mutableStateOf(false) }
     var statusDialog by remember { mutableStateOf(false) }
+    // 취침 예약: 0=끔, 10~60분. deadlineMs=0 이면 비활성
+    var sleepMinutes by remember { mutableStateOf(0) }
+    var sleepDeadlineMs by remember { mutableStateOf(0L) }
+    var sleepRemainingMs by remember { mutableStateOf(0L) }
 
     // ---- 목록 스크롤 위치 (상세 화면에 들어갔다 나와도 유지) ----
     val albumGridState = rememberLazyGridState()
@@ -522,13 +527,38 @@ fun AppScreen(
     }
 
     // 뒤로가기: 앨범 상세 -> (아티스트의 앨범 목록 ->) 탭 목록
-    BackHandler(enabled = (selectedPath != null || selectedArtist != null) && !showPlayer) {
+    BackHandler(enabled = showSettings && !showPlayer) {
+        showSettings = false
+    }
+    BackHandler(enabled = (selectedPath != null || selectedArtist != null) && !showPlayer && !showSettings) {
         if (selectedPath != null) selectedPath = null else selectedArtist = null
     }
     // 뒤로가기: 검색 화면 -> 원래 탭
     BackHandler(enabled = tab == SEARCH_TAB && selectedPath == null && !showPlayer) {
         focusManager.clearFocus()
         tab = lastTab
+    }
+
+
+    // ---- 취침 예약: deadline 까지 카운트다운 후 일시정지 ----
+    LaunchedEffect(sleepDeadlineMs) {
+        if (sleepDeadlineMs <= 0L) {
+            sleepRemainingMs = 0L
+            return@LaunchedEffect
+        }
+        while (true) {
+            val left = sleepDeadlineMs - System.currentTimeMillis()
+            if (left <= 0L) {
+                sleepRemainingMs = 0L
+                sleepMinutes = 0
+                sleepDeadlineMs = 0L
+                controller?.pause()
+                Toast.makeText(context, "취침 예약: 재생을 멈췄습니다", Toast.LENGTH_SHORT).show()
+                break
+            }
+            sleepRemainingMs = left
+            kotlinx.coroutines.delay(1000)
+        }
     }
 
     // ---- 탭 좌우 스와이프: 앨범 상세/검색/아티스트 안쪽 화면이 아닌 "탭 목록" 화면에서만 ----
@@ -579,68 +609,22 @@ fun AppScreen(
                             selectedPath = null
                         }
                     }) {
-                        Icon(Icons.Filled.Search, contentDescription = "검색")
+                        Icon(Icons.Filled.Search, contentDescription = "검색", tint = colors.textPrimary)
                     }
-                    Box {
-                        IconButton(onClick = { menuOpen = true }) {
-                            Icon(Icons.Filled.MoreVert, contentDescription = "메뉴")
-                        }
-                        DropdownMenu(expanded = menuOpen, onDismissRequest = { menuOpen = false }) {
-                            DropdownMenuItem(
-                                text = { Text("폴더 선택") },
-                                onClick = {
-                                    menuOpen = false
-                                    folderLauncher.launch(null)
-                                }
-                            )
-                            DropdownMenuItem(
-                                text = { Text(if (scanning) "새 음악 찾는 중..." else "새 음악 찾기") },
-                                enabled = !scanning,
-                                onClick = {
-                                    menuOpen = false
-                                    startRescan()
-                                }
-                            )
-                            DropdownMenuItem(
-                                text = { Text("탭 순서 변경") },
-                                onClick = {
-                                    menuOpen = false
-                                    orderDialog = true
-                                }
-                            )
-                            DropdownMenuItem(
-                                text = { Text("저장 상태 확인") },
-                                onClick = {
-                                    menuOpen = false
-                                    statusDialog = true
-                                }
-                            )
-                            Text(
-                                "테마", fontSize = 12.sp, color = colors.textSecondary,
-                                modifier = Modifier.padding(horizontal = 12.dp, vertical = 4.dp)
-                            )
-                            ThemeMode.values().forEachIndexed { i, m ->
-                                DropdownMenuItem(
-                                    text = { Text((if (i == themeIdx) "● " else "○ ") + m.label) },
-                                    onClick = {
-                                        menuOpen = false
-                                        onTheme(i)
-                                    }
-                                )
-                            }
-                        }
+                    IconButton(onClick = { showSettings = true }) {
+                        Icon(Icons.Filled.Settings, contentDescription = "설정", tint = colors.textPrimary)
                     }
                 }
             }
-            Text(
-                text = when {
-                    folder == null -> "먼저 음악 폴더를 선택해 주세요 (오른쪽 위 ⋮ 메뉴)"
-                    else -> "폴더: ${folder!!.ifEmpty { "(전체)" }} · 앨범 ${albums.size}개"
-                },
-                fontSize = 12.sp,
-                color = colors.textSecondary,
-                modifier = Modifier.padding(bottom = 4.dp)
-            )
+            // 폴더 미선택 시에만 안내 문구 (폴더 정보는 설정 화면으로 이동)
+            if (folder == null) {
+                Text(
+                    text = "먼저 음악 폴더를 선택해 주세요 (오른쪽 위 설정)",
+                    fontSize = 12.sp,
+                    color = colors.textSecondary,
+                    modifier = Modifier.padding(bottom = 4.dp)
+                )
+            }
 
             val crash = lastCrash
             if (crash != null) {
@@ -946,6 +930,43 @@ fun AppScreen(
                     }
                 }
             )
+        }
+
+
+        // ---- 설정 화면 ----
+        if (showSettings) {
+            Surface(
+                modifier = Modifier.fillMaxSize(),
+                color = colors.background
+            ) {
+                SettingsScreen(
+                    folder = folder,
+                    albumCount = albums.size,
+                    themeIdx = themeIdx,
+                    onTheme = onTheme,
+                    scanning = scanning,
+                    onSelectFolder = { folderLauncher.launch(null) },
+                    onRescan = { startRescan() },
+                    onOpenTabOrder = { orderDialog = true },
+                    onOpenStatus = { statusDialog = true },
+                    prefs = prefs,
+                    sleepMinutes = sleepMinutes,
+                    onSleepMinutes = { m ->
+                        sleepMinutes = m
+                        if (m <= 0) {
+                            sleepDeadlineMs = 0L
+                            sleepRemainingMs = 0L
+                            Toast.makeText(context, "취침 예약을 껐습니다", Toast.LENGTH_SHORT).show()
+                        } else {
+                            sleepDeadlineMs = System.currentTimeMillis() + m * 60_000L
+                            Toast.makeText(context, "${m}분 후 재생이 멈춥니다", Toast.LENGTH_SHORT).show()
+                        }
+                    },
+                    sleepRemainingMs = sleepRemainingMs,
+                    onClose = { showSettings = false },
+                    modifier = Modifier.padding(horizontal = 16.dp)
+                )
+            }
         }
 
         // ---- 플레이리스트에 담기 창 (재생 화면 위에도 뜸) ----

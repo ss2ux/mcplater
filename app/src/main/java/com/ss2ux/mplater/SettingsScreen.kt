@@ -1,0 +1,262 @@
+package com.ss2ux.mplater
+
+import android.content.Context
+import android.content.SharedPreferences
+import android.widget.Toast
+import androidx.activity.compose.BackHandler
+import androidx.compose.foundation.clickable
+import androidx.compose.foundation.layout.Arrangement
+import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.Row
+import androidx.compose.foundation.layout.Spacer
+import androidx.compose.foundation.layout.fillMaxSize
+import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.rememberScrollState
+import androidx.compose.foundation.verticalScroll
+import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.filled.ArrowBack
+import androidx.compose.material3.HorizontalDivider
+import androidx.compose.material3.Icon
+import androidx.compose.material3.IconButton
+import androidx.compose.material3.RadioButton
+import androidx.compose.material3.Switch
+import androidx.compose.material3.Text
+import androidx.compose.material3.TextButton
+import androidx.compose.runtime.Composable
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.remember
+import androidx.compose.runtime.setValue
+import androidx.compose.ui.Alignment
+import androidx.compose.ui.Modifier
+import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.unit.dp
+import androidx.compose.ui.unit.sp
+
+/** SharedPreferences 키 */
+object PrefKeys {
+    const val BT_PAUSE_ON_CHANGE = "btPauseOnChange"       // 외부기기 추가/제거 시 일시정지 (기본 true)
+    const val BT_RESUME_ON_CONNECT = "btResumeOnConnect"   // 연결 시 이어서 재생 (기본 false)
+    const val SLEEP_MINUTES = "sleepMinutes"               // 0=끔, 10~60
+}
+
+fun prefsBtPauseOnChange(prefs: SharedPreferences): Boolean =
+    prefs.getBoolean(PrefKeys.BT_PAUSE_ON_CHANGE, true)
+
+fun prefsBtResumeOnConnect(prefs: SharedPreferences): Boolean =
+    prefs.getBoolean(PrefKeys.BT_RESUME_ON_CONNECT, false)
+
+@Composable
+fun SettingsScreen(
+    folder: String?,
+    albumCount: Int,
+    themeIdx: Int,
+    onTheme: (Int) -> Unit,
+    scanning: Boolean,
+    onSelectFolder: () -> Unit,
+    onRescan: () -> Unit,
+    onOpenTabOrder: () -> Unit,
+    onOpenStatus: () -> Unit,
+    prefs: SharedPreferences,
+    sleepMinutes: Int,
+    onSleepMinutes: (Int) -> Unit,
+    sleepRemainingMs: Long,
+    onClose: () -> Unit,
+    modifier: Modifier = Modifier
+) {
+    val colors = LocalAppColors.current
+    var btPause by remember {
+        mutableStateOf(prefsBtPauseOnChange(prefs))
+    }
+    var btResume by remember {
+        mutableStateOf(prefsBtResumeOnConnect(prefs))
+    }
+
+    BackHandler(onBack = onClose)
+
+    Column(modifier = modifier.fillMaxSize()) {
+        Row(
+            modifier = Modifier.fillMaxWidth().padding(vertical = 4.dp),
+            verticalAlignment = Alignment.CenterVertically
+        ) {
+            IconButton(onClick = onClose) {
+                Icon(Icons.Filled.ArrowBack, contentDescription = "뒤로", tint = colors.textPrimary)
+            }
+            Text("설정", fontSize = 22.sp, fontWeight = FontWeight.Bold, color = colors.textPrimary)
+        }
+
+        Column(
+            modifier = Modifier
+                .fillMaxSize()
+                .verticalScroll(rememberScrollState())
+                .padding(horizontal = 4.dp, vertical = 8.dp)
+        ) {
+            // ---- 음악 폴더 ----
+            SectionTitle("음악 폴더")
+            Text(
+                text = when {
+                    folder == null -> "폴더가 선택되지 않았습니다"
+                    else -> "폴더: ${folder.ifEmpty { "(전체)" }} · 앨범 ${albumCount}개"
+                },
+                fontSize = 14.sp,
+                color = colors.textSecondary,
+                modifier = Modifier.padding(horizontal = 12.dp, vertical = 4.dp)
+            )
+            SettingsRow(label = "폴더 선택", onClick = onSelectFolder)
+            SettingsRow(
+                label = if (scanning) "새 음악 찾는 중..." else "새 음악 찾기",
+                enabled = !scanning,
+                onClick = onRescan
+            )
+
+            HorizontalDivider(modifier = Modifier.padding(vertical = 12.dp), color = colors.textSecondary.copy(alpha = 0.3f))
+
+            // ---- 테마 ----
+            SectionTitle("테마")
+            ThemeMode.values().forEachIndexed { i, m ->
+                Row(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .clickable { onTheme(i) }
+                        .padding(horizontal = 4.dp, vertical = 2.dp),
+                    verticalAlignment = Alignment.CenterVertically
+                ) {
+                    RadioButton(selected = i == themeIdx, onClick = { onTheme(i) })
+                    Text(m.label, color = colors.textPrimary)
+                }
+            }
+
+            HorizontalDivider(modifier = Modifier.padding(vertical = 12.dp), color = colors.textSecondary.copy(alpha = 0.3f))
+
+            // ---- 탭 ----
+            SectionTitle("탭")
+            SettingsRow(label = "탭 순서 변경", onClick = onOpenTabOrder)
+
+            HorizontalDivider(modifier = Modifier.padding(vertical = 12.dp), color = colors.textSecondary.copy(alpha = 0.3f))
+
+            // ---- 블루투스 / 외부 기기 ----
+            SectionTitle("블루투스 · 외부 기기")
+            SettingsSwitch(
+                label = "기기 추가/제거 시 일시정지",
+                checked = btPause,
+                onChecked = { v ->
+                    btPause = v
+                    prefs.edit().putBoolean(PrefKeys.BT_PAUSE_ON_CHANGE, v).apply()
+                }
+            )
+            Text(
+                "유선·블루투스 헤드셋 등이 연결되거나 끊길 때 재생을 멈춥니다.",
+                fontSize = 12.sp,
+                color = colors.textSecondary,
+                modifier = Modifier.padding(horizontal = 12.dp, bottom = 8.dp)
+            )
+            SettingsSwitch(
+                label = "연결 후 이어서 재생",
+                checked = btResume,
+                onChecked = { v ->
+                    btResume = v
+                    prefs.edit().putBoolean(PrefKeys.BT_RESUME_ON_CONNECT, v).apply()
+                }
+            )
+            Text(
+                "외부 기기가 연결되면 재생을 다시 시작합니다. (위 일시정지와 함께 켜면 연결 시에는 재생이 우선됩니다.)",
+                fontSize = 12.sp,
+                color = colors.textSecondary,
+                modifier = Modifier.padding(horizontal = 12.dp, bottom = 4.dp)
+            )
+
+            HorizontalDivider(modifier = Modifier.padding(vertical = 12.dp), color = colors.textSecondary.copy(alpha = 0.3f))
+
+            // ---- 취침 예약 ----
+            SectionTitle("취침 예약")
+            if (sleepMinutes > 0 && sleepRemainingMs > 0) {
+                val min = (sleepRemainingMs / 60000).toInt()
+                val sec = ((sleepRemainingMs % 60000) / 1000).toInt()
+                Text(
+                    "남은 시간: %d:%02d".format(min, sec),
+                    fontSize = 14.sp,
+                    color = colors.accent,
+                    modifier = Modifier.padding(horizontal = 12.dp, vertical = 4.dp)
+                )
+            }
+            val sleepOptions = listOf(0, 10, 20, 30, 40, 50, 60)
+            sleepOptions.forEach { m ->
+                Row(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .clickable { onSleepMinutes(m) }
+                        .padding(horizontal = 4.dp, vertical = 2.dp),
+                    verticalAlignment = Alignment.CenterVertically
+                ) {
+                    RadioButton(selected = sleepMinutes == m, onClick = { onSleepMinutes(m) })
+                    Text(
+                        if (m == 0) "끔" else "${m}분 후 정지",
+                        color = colors.textPrimary
+                    )
+                }
+            }
+
+            HorizontalDivider(modifier = Modifier.padding(vertical = 12.dp), color = colors.textSecondary.copy(alpha = 0.3f))
+
+            // ---- 기타 ----
+            SectionTitle("기타")
+            SettingsRow(label = "저장 상태 확인", onClick = onOpenStatus)
+
+            Spacer(Modifier.height(24.dp))
+        }
+    }
+}
+
+@Composable
+private fun SectionTitle(text: String) {
+    val colors = LocalAppColors.current
+    Text(
+        text,
+        fontSize = 13.sp,
+        fontWeight = FontWeight.Bold,
+        color = colors.textSecondary,
+        modifier = Modifier.padding(horizontal = 12.dp, vertical = 6.dp)
+    )
+}
+
+@Composable
+private fun SettingsRow(
+    label: String,
+    enabled: Boolean = true,
+    onClick: () -> Unit
+) {
+    val colors = LocalAppColors.current
+    TextButton(
+        onClick = onClick,
+        enabled = enabled,
+        modifier = Modifier.fillMaxWidth()
+    ) {
+        Text(
+            label,
+            modifier = Modifier.fillMaxWidth(),
+            color = if (enabled) colors.textPrimary else colors.textSecondary
+        )
+    }
+}
+
+@Composable
+private fun SettingsSwitch(
+    label: String,
+    checked: Boolean,
+    onChecked: (Boolean) -> Unit
+) {
+    val colors = LocalAppColors.current
+    Row(
+        modifier = Modifier
+            .fillMaxWidth()
+            .clickable { onChecked(!checked) }
+            .padding(horizontal = 12.dp, vertical = 8.dp),
+        verticalAlignment = Alignment.CenterVertically,
+        horizontalArrangement = Arrangement.SpaceBetween
+    ) {
+        Text(label, color = colors.textPrimary, modifier = Modifier.weight(1f))
+        Switch(checked = checked, onCheckedChange = onChecked)
+    }
+}
