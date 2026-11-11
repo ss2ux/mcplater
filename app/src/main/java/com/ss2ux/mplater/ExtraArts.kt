@@ -266,8 +266,26 @@ fun ImageCropDialog(
     var offsetX by remember { mutableFloatStateOf(0f) }
     var offsetY by remember { mutableFloatStateOf(0f) }
     var viewPx by remember { mutableFloatStateOf(0f) }
+    var didInitCenter by remember { mutableStateOf(false) }
 
     val imageBitmap = remember(source) { source.asImageBitmap() }
+
+    // 뷰 크기를 알면 가운데부터 시작 (세로=위아래 중앙, 가로=좌우 중앙)
+    LaunchedEffect(viewPx, source.width, source.height) {
+        if (viewPx > 0f && !didInitCenter) {
+            if (isPortrait && source.width > 0) {
+                val scaledH = source.height * (viewPx / source.width)
+                offsetY = (viewPx - scaledH) / 2f
+                offsetX = 0f
+            } else if (isLandscape && source.height > 0) {
+                val scaledW = source.width * (viewPx / source.height)
+                offsetX = (viewPx - scaledW) / 2f
+                offsetY = 0f
+            }
+            userScale = 1f
+            didInitCenter = true
+        }
+    }
 
     Dialog(
         onDismissRequest = onDismiss,
@@ -380,29 +398,54 @@ fun ImageCropDialog(
             Spacer(Modifier.height(16.dp))
             Row(
                 modifier = Modifier.fillMaxWidth(),
-                horizontalArrangement = Arrangement.End
+                horizontalArrangement = Arrangement.SpaceBetween
             ) {
-                TextButton(onClick = onDismiss) {
-                    Text("취소", color = Color(0xFFCCCCCC))
-                }
                 TextButton(onClick = {
-                    val result = try {
-                        cropFromView(
-                            src = source,
-                            viewPx = viewPx,
-                            userScale = userScale,
-                            offsetX = offsetX,
-                            offsetY = offsetY,
-                            target = target,
-                            portraitLock = isPortrait,
-                            landscapeLock = isLandscape
-                        )
-                    } catch (_: Exception) {
-                        centerCropSquare(source, target)
+                    // 처음 위치(가운데 정렬)로 되돌림
+                    userScale = 1f
+                    if (viewPx > 0f) {
+                        if (isPortrait && source.width > 0) {
+                            val scaledH = source.height * (viewPx / source.width)
+                            offsetY = (viewPx - scaledH) / 2f
+                            offsetX = 0f
+                        } else if (isLandscape && source.height > 0) {
+                            val scaledW = source.width * (viewPx / source.height)
+                            offsetX = (viewPx - scaledW) / 2f
+                            offsetY = 0f
+                        } else {
+                            offsetX = 0f
+                            offsetY = 0f
+                        }
+                    } else {
+                        offsetX = 0f
+                        offsetY = 0f
                     }
-                    onConfirm(result)
                 }) {
-                    Text("확인", color = Color.White)
+                    Text("처음 위치", color = Color(0xFFCCCCCC))
+                }
+                Row {
+                    TextButton(onClick = onDismiss) {
+                        Text("취소", color = Color(0xFFCCCCCC))
+                    }
+                    TextButton(onClick = {
+                        val result = try {
+                            cropFromView(
+                                src = source,
+                                viewPx = viewPx,
+                                userScale = userScale,
+                                offsetX = offsetX,
+                                offsetY = offsetY,
+                                target = target,
+                                portraitLock = isPortrait,
+                                landscapeLock = isLandscape
+                            )
+                        } catch (_: Exception) {
+                            centerCropSquare(source, target)
+                        }
+                        onConfirm(result)
+                    }) {
+                        Text("확인", color = Color.White)
+                    }
                 }
             }
         }
@@ -509,6 +552,13 @@ fun centerCropSquare(src: Bitmap, target: Int): Bitmap {
     else Bitmap.createScaledBitmap(squared, target, target, true).also {
         if (it !== squared) squared.recycle()
     }
+}
+
+/** 가로·세로 차이가 2% 이하면 정사각으로 취급 (EXIF/리사이즈 오차 흡수) */
+private fun isAlmostSquare(w: Int, h: Int): Boolean {
+    if (w <= 0 || h <= 0) return false
+    val ratio = min(w, h).toFloat() / max(w, h).toFloat()
+    return ratio >= 0.98f
 }
 
 /** 추가 이미지 관리 다이얼로그 */
@@ -681,8 +731,14 @@ fun ExtraArtAddHandler(
             for (uri in take) {
                 val bmp = withContext(Dispatchers.IO) { loadBitmapFromUri(ctx, uri, 4096) }
                 if (bmp == null) continue
-                if (bmp.width == bmp.height && bmp.width <= ExtraArtsStore.TARGET) {
-                    val ok = withContext(Dispatchers.IO) { store.add(album.path, bmp) }
+                // 정사각(또는 거의 정사각)이면 크롭 UI 없이 바로 저장
+                // 한 변이 TARGET 이하여도, 더 커도 스케일만 해서 넣음
+                val almostSquare = isAlmostSquare(bmp.width, bmp.height)
+                if (almostSquare) {
+                    val toSave = if (bmp.width == bmp.height) bmp
+                    else centerCropSquare(bmp, minOf(bmp.width, bmp.height))
+                    val ok = withContext(Dispatchers.IO) { store.add(album.path, toSave) }
+                    if (toSave !== bmp) toSave.recycle()
                     bmp.recycle()
                     if (ok != null) direct++
                 } else {
