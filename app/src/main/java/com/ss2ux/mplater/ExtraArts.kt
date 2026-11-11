@@ -309,8 +309,9 @@ fun ImageCropDialog(
                             detectTransformGestures { _, pan, zoom, _ ->
                                 if (isPortrait) {
                                     // 가로 고정·확대 없음, 위아래만. 범위는 뷰 크기 기준으로 대략 제한
-                                    val vp = size.minDimension
-                                    if (vp > 0f) {
+                                    // pointerInput 의 size 는 IntSize (minDimension 없음)
+                                    val vp = min(size.width, size.height).toFloat()
+                                    if (vp > 0f && source.width > 0) {
                                         val scaledH = source.height * (vp / source.width)
                                         val minTop = vp - scaledH
                                         offsetY = (offsetY + pan.y).coerceIn(minTop, 0f)
