@@ -11,6 +11,12 @@ jobs:
     steps:
       - uses: actions/checkout@v4
 
+      - name: Delete all old artifacts
+        uses: geekyeggo/delete-artifact@v5
+        with:
+          name: '*'
+          failOnError: false
+
       - uses: actions/setup-java@v4
         with:
           distribution: temurin
