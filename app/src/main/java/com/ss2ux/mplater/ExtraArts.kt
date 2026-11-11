@@ -4,6 +4,8 @@ import android.content.Context
 import android.graphics.Bitmap
 import android.graphics.BitmapFactory
 import android.net.Uri
+import android.os.SystemClock
+import android.provider.OpenableColumns
 import android.widget.Toast
 import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.result.contract.ActivityResultContracts
@@ -11,6 +13,7 @@ import androidx.compose.foundation.Image
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
+import androidx.compose.foundation.gestures.detectDragGesturesAfterLongPress
 import androidx.compose.foundation.gestures.detectTransformGestures
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
@@ -31,6 +34,7 @@ import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.lazy.grid.GridCells
 import androidx.compose.foundation.lazy.grid.LazyVerticalGrid
 import androidx.compose.foundation.lazy.grid.itemsIndexed
+import androidx.compose.foundation.lazy.grid.rememberLazyGridState
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.filled.CheckCircle
@@ -45,6 +49,7 @@ import androidx.compose.runtime.produceState
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateListOf
 import androidx.compose.runtime.mutableFloatStateOf
 import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableStateOf
@@ -58,17 +63,22 @@ import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.asImageBitmap
 import androidx.compose.ui.graphics.graphicsLayer
+import androidx.compose.ui.hapticfeedback.HapticFeedbackType
 import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.LocalDensity
+import androidx.compose.ui.platform.LocalHapticFeedback
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
+import androidx.compose.ui.zIndex
 import androidx.compose.ui.window.Dialog
 import androidx.compose.ui.window.DialogProperties
 import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.delay
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
+import org.json.JSONArray
 import java.io.File
 import java.io.FileOutputStream
 import java.security.MessageDigest
@@ -79,6 +89,7 @@ import kotlin.math.min
  * 앨범별 추가 이미지(최대 20장) 저장소.
  * - 파일: filesDir/extra_arts/<albumKey>/0.jpg ~ 19.jpg
  * - 메타: SharedPreferences "extra_arts" 에 앨범키별 "count" / "rep" (대표 인덱스, -1이면 내장 아트)
+ *   / "names" (이미지별 원본 파일 이름 JSON 배열 — 같은 이름 중복 추가 방지용, 모르면 "")
  */
 class ExtraArtsStore private constructor(private val ctx: Context) {
     private val prefs = ctx.getSharedPreferences("extra_arts", Context.MODE_PRIVATE)
@@ -128,6 +139,29 @@ class ExtraArtsStore private constructor(private val ctx: Context) {
         ArtRefresh.forceBump(albumPath)
     }
 
+    private fun namesKey(albumPath: String) = "${keyOf(albumPath)}_names"
+
+    private fun namesJson(names: List<String>): String = JSONArray(names).toString()
+
+    /**
+     * 추가 이미지별 원본 파일 이름 (소문자). 이름을 모르는 이미지(예전에 추가한 것)는 "".
+     * 항상 count 와 같은 길이로 돌려줌.
+     */
+    fun namesOf(albumPath: String): List<String> {
+        val c = count(albumPath)
+        val list = ArrayList<String>()
+        val raw = prefs.getString(namesKey(albumPath), null)
+        if (raw != null) {
+            try {
+                val arr = JSONArray(raw)
+                for (i in 0 until arr.length()) list.add(arr.optString(i, ""))
+            } catch (_: Exception) {
+            }
+        }
+        while (list.size < c) list.add("")
+        return if (list.size > c) list.subList(0, c).toList() else list
+    }
+
     fun fileOf(albumPath: String, index: Int): File? {
         if (index < 0 || index >= count(albumPath)) return null
         val f = File(dirOf(albumPath), "$index.jpg")
@@ -157,7 +191,7 @@ class ExtraArtsStore private constructor(private val ctx: Context) {
      * Bitmap을 1500x1500 JPEG로 저장하고 인덱스를 반환.
      * 이미 MAX장이면 null.
      */
-    fun add(albumPath: String, bmp: Bitmap): Int? {
+    fun add(albumPath: String, bmp: Bitmap, name: String = ""): Int? {
         val c = count(albumPath)
         if (c >= MAX) return null
         val dir = dirOf(albumPath)
@@ -170,7 +204,12 @@ class ExtraArtsStore private constructor(private val ctx: Context) {
                 scaled.compress(Bitmap.CompressFormat.JPEG, 92, out)
             }
             if (scaled !== bmp) scaled.recycle()
-            prefs.edit().putInt("${keyOf(albumPath)}_count", c + 1).apply()
+            val names = namesOf(albumPath).toMutableList()  // count 올리기 전에 읽어야 길이가 c 로 맞음
+            names.add(name)
+            prefs.edit()
+                .putInt("${keyOf(albumPath)}_count", c + 1)
+                .putString(namesKey(albumPath), namesJson(names))
+                .apply()
             bump(albumPath)
             return c
         } catch (_: Exception) {
@@ -194,13 +233,60 @@ class ExtraArtsStore private constructor(private val ctx: Context) {
         var rep = repIndex(albumPath)
         if (rep == index) rep = -1
         else if (rep > index) rep -= 1
+        val names = namesOf(albumPath).toMutableList()
+        if (index < names.size) names.removeAt(index)
         prefs.edit()
             .putInt("${keyOf(albumPath)}_count", newCount)
             .putInt("${keyOf(albumPath)}_rep", rep)
+            .putString(namesKey(albumPath), namesJson(names))
             .apply()
         bump(albumPath)
         ArtCache.remove(albumPath)
         ArtRefresh.forceBump(albumPath)
+    }
+
+    /**
+     * 순서 변경. newOrder[새 위치] = 기존 인덱스 (0..count-1 을 한 번씩 포함해야 함).
+     * 파일 이름 / 파일명 목록 / 대표 인덱스를 함께 옮긴다. 성공하면 true.
+     */
+    fun reorder(albumPath: String, newOrder: List<Int>): Boolean {
+        val c = count(albumPath)
+        if (newOrder.size != c || newOrder.toSet() != (0 until c).toSet()) return false
+        if (newOrder.withIndex().all { it.index == it.value }) return true
+        val dir = dirOf(albumPath)
+        // 겹침 방지: 먼저 전부 임시 이름으로 바꾼 뒤 새 자리로 옮김
+        for (i in 0 until c) {
+            File(dir, "$i.jpg").renameTo(File(dir, "tmp_$i.jpg"))
+        }
+        var ok = true
+        for (newPos in 0 until c) {
+            val from = File(dir, "tmp_${newOrder[newPos]}.jpg")
+            if (!from.renameTo(File(dir, "$newPos.jpg"))) ok = false
+        }
+        if (!ok) {
+            // 매우 드문 실패: 남은 임시 파일을 비어 있는 원래 자리로 돌려놓고 중단
+            for (i in 0 until c) {
+                val t = File(dir, "tmp_$i.jpg")
+                val orig = File(dir, "$i.jpg")
+                if (t.exists() && !orig.exists()) t.renameTo(orig)
+            }
+            bump(albumPath)
+            ArtCache.remove(albumPath)
+            ArtRefresh.forceBump(albumPath)
+            return false
+        }
+        val oldRep = repIndex(albumPath)
+        val newRep = if (oldRep in 0 until c) newOrder.indexOf(oldRep) else -1
+        val oldNames = namesOf(albumPath)
+        val newNames = newOrder.map { oldNames[it] }
+        prefs.edit()
+            .putInt("${keyOf(albumPath)}_rep", newRep)
+            .putString(namesKey(albumPath), namesJson(newNames))
+            .apply()
+        bump(albumPath)
+        ArtCache.remove(albumPath)
+        ArtRefresh.forceBump(albumPath)
+        return true
     }
 
     /** 추가 이미지 전부 삭제 (대표는 내장 아트로 복귀) */
@@ -210,6 +296,7 @@ class ExtraArtsStore private constructor(private val ctx: Context) {
         prefs.edit()
             .putInt("${keyOf(albumPath)}_count", 0)
             .putInt("${keyOf(albumPath)}_rep", -1)
+            .remove(namesKey(albumPath))
             .apply()
         bump(albumPath)
         ArtCache.remove(albumPath)
@@ -240,6 +327,22 @@ class ExtraArtsStore private constructor(private val ctx: Context) {
 
 @Composable
 fun rememberExtraArtsStore(): ExtraArtsStore = ExtraArtsStore.get(LocalContext.current)
+
+/** 선택한 파일의 이름(소문자, 확장자 포함). 알 수 없으면 "" — 비교에서 제외됨 */
+fun displayNameOf(ctx: Context, uri: Uri): String {
+    var name: String? = null
+    try {
+        ctx.contentResolver.query(uri, arrayOf(OpenableColumns.DISPLAY_NAME), null, null, null)?.use { c ->
+            if (c.moveToFirst()) {
+                val i = c.getColumnIndex(OpenableColumns.DISPLAY_NAME)
+                if (i >= 0) name = c.getString(i)
+            }
+        }
+    } catch (_: Exception) {
+    }
+    if (name.isNullOrBlank()) name = uri.lastPathSegment?.substringAfterLast('/')
+    return name?.trim()?.lowercase() ?: ""
+}
 
 /** Uri에서 Bitmap 로드 (샘플링 포함) */
 fun loadBitmapFromUri(ctx: Context, uri: Uri, maxSide: Int = 4096): Bitmap? {
@@ -578,7 +681,11 @@ private fun isAlmostSquare(w: Int, h: Int): Boolean {
     return ratio >= 0.98f
 }
 
-/** 추가 이미지 관리 다이얼로그 */
+/** 관리 창 썸네일 한 칸. id = 드래그 중에도 변하지 않는 키, src = 드래그 시작 때의 디스크 인덱스 */
+private data class ThumbItem(val id: Int, val src: Int, val bmp: Bitmap?)
+
+/** 추가 이미지 관리 다이얼로그 (썸네일을 길게 누른 채 끌어서 순서 변경) */
+@OptIn(androidx.compose.foundation.ExperimentalFoundationApi::class)
 @Composable
 fun ExtraArtsManageDialog(
     album: Album,
@@ -588,6 +695,7 @@ fun ExtraArtsManageDialog(
 ) {
     val colors = LocalAppColors.current
     val ctx = LocalContext.current
+    val haptic = LocalHapticFeedback.current
     var version by remember { mutableIntStateOf(0) }
     val count = remember(album.path, version, store.versionOf(album.path)) { store.count(album.path) }
     val rep = remember(album.path, version, store.versionOf(album.path)) { store.repIndex(album.path) }
@@ -595,11 +703,77 @@ fun ExtraArtsManageDialog(
     var viewerIndex by remember { mutableStateOf<Int?>(null) }
     var confirmDeleteAll by remember { mutableStateOf(false) }
 
-    // 썸네일 로드
-    var thumbs by remember { mutableStateOf<List<Bitmap?>>(emptyList()) }
+    // 썸네일: 드래그 중에는 이 목록의 순서를 바로 바꿔 보여 주고, 손을 떼면 저장
+    val items = remember { mutableStateListOf<ThumbItem>() }
+    val idGen = remember { intArrayOf(0) }
     LaunchedEffect(album.path, version, store.versionOf(album.path)) {
-        thumbs = withContext(Dispatchers.IO) {
+        val loaded = withContext(Dispatchers.IO) {
             (0 until store.count(album.path)).map { store.loadBitmap(album.path, it, 300) }
+        }
+        // 장수가 같으면(순서만 바뀐 경우) 키를 유지해서 깜빡임 없이 갱신
+        val sameShape = loaded.size == items.size
+        val fresh = loaded.mapIndexed { i, b ->
+            ThumbItem(if (sameShape) items[i].id else idGen[0]++, i, b)
+        }
+        items.clear()
+        items.addAll(fresh)
+    }
+
+    // ---- 드래그 정렬 상태 ----
+    val gridState = rememberLazyGridState()
+    var dragId by remember { mutableStateOf<Int?>(null) }
+    var dragPointer by remember { mutableStateOf(Offset.Zero) }
+    var grab by remember { mutableStateOf(Offset.Zero) }
+    var autoScroll by remember { mutableFloatStateOf(0f) }
+    val lastDragEnd = remember { longArrayOf(0L) }
+
+    fun cellAt(p: Offset): androidx.compose.foundation.lazy.grid.LazyGridItemInfo? =
+        gridState.layoutInfo.visibleItemsInfo.firstOrNull {
+            p.x >= it.offset.x && p.x < it.offset.x + it.size.width &&
+                p.y >= it.offset.y && p.y < it.offset.y + it.size.height
+        }
+
+    /** 손가락이 다른 칸 위에 있으면 끌고 있는 이미지를 그 자리로 옮김 */
+    fun trySwap() {
+        val id = dragId ?: return
+        val toId = cellAt(dragPointer)?.key as? Int ?: return
+        if (toId == id) return
+        val from = items.indexOfFirst { it.id == id }
+        val to = items.indexOfFirst { it.id == toId }
+        if (from < 0 || to < 0) return
+        items.add(to, items.removeAt(from))
+    }
+
+    fun finishDrag() {
+        if (dragId == null) return
+        dragId = null
+        autoScroll = 0f
+        lastDragEnd[0] = SystemClock.uptimeMillis()
+        val order = items.map { it.src }
+        if (order.withIndex().any { it.index != it.value }) {
+            if (store.reorder(album.path, order)) {
+                for (i in items.indices) items[i] = items[i].copy(src = i)
+            } else {
+                Toast.makeText(ctx, "순서를 저장하지 못했어요", Toast.LENGTH_SHORT).show()
+            }
+            version++
+        }
+    }
+
+    /** 끌기 직후에 같이 들어오는 탭(열기/삭제)은 무시 */
+    fun tapAllowed(): Boolean =
+        dragId == null && SystemClock.uptimeMillis() - lastDragEnd[0] > 400
+
+    // 가장자리에 가져가면 자동 스크롤
+    LaunchedEffect(dragId) {
+        if (dragId == null) return@LaunchedEffect
+        while (true) {
+            val d = autoScroll
+            if (d != 0f) {
+                gridState.dispatchRawDelta(d)
+                trySwap()
+            }
+            delay(16)
         }
     }
 
@@ -612,32 +786,84 @@ fun ExtraArtsManageDialog(
                     Text("추가된 이미지가 없습니다.", color = colors.textSecondary)
                 } else {
                     LazyVerticalGrid(
+                        state = gridState,
                         columns = GridCells.Adaptive(96.dp),
+                        userScrollEnabled = dragId == null,
                         horizontalArrangement = Arrangement.spacedBy(8.dp),
                         verticalArrangement = Arrangement.spacedBy(8.dp),
                         contentPadding = PaddingValues(4.dp),
                         modifier = Modifier
                             .fillMaxWidth()
                             .height(280.dp)
+                            .pointerInput(album.path) {
+                                detectDragGesturesAfterLongPress(
+                                    onDragStart = { pos ->
+                                        val hit = cellAt(pos)
+                                        val key = hit?.key as? Int
+                                        if (hit != null && key != null) {
+                                            dragId = key
+                                            dragPointer = pos
+                                            grab = pos - Offset(hit.offset.x.toFloat(), hit.offset.y.toFloat())
+                                            haptic.performHapticFeedback(HapticFeedbackType.LongPress)
+                                        }
+                                    },
+                                    onDrag = { change, _ ->
+                                        if (dragId != null) {
+                                            change.consume()
+                                            dragPointer = change.position
+                                            val edge = 56.dp.toPx()
+                                            val h = size.height.toFloat()
+                                            val y = change.position.y
+                                            autoScroll = when {
+                                                y < edge -> -((edge - y) / edge) * 24f
+                                                y > h - edge -> ((y - (h - edge)) / edge) * 24f
+                                                else -> 0f
+                                            }
+                                            trySwap()
+                                        }
+                                    },
+                                    onDragEnd = { finishDrag() },
+                                    onDragCancel = { finishDrag() }
+                                )
+                            }
                     ) {
-                        itemsIndexed(thumbs) { index, bmp ->
-                            Column(horizontalAlignment = Alignment.CenterHorizontally) {
+                        itemsIndexed(items, key = { _, t -> t.id }) { index, item ->
+                            val isDragging = dragId == item.id
+                            val isRep = item.src == rep
+                            Column(
+                                horizontalAlignment = Alignment.CenterHorizontally,
+                                modifier = (if (isDragging) Modifier.zIndex(1f) else Modifier.animateItemPlacement())
+                                    .graphicsLayer {
+                                        if (isDragging) {
+                                            // 칸 위치와 상관없이 손가락을 따라다니게 함
+                                            val info = gridState.layoutInfo.visibleItemsInfo
+                                                .firstOrNull { it.key == item.id }
+                                            if (info != null) {
+                                                translationX = dragPointer.x - grab.x - info.offset.x
+                                                translationY = dragPointer.y - grab.y - info.offset.y
+                                            }
+                                            scaleX = 1.08f
+                                            scaleY = 1.08f
+                                            alpha = 0.92f
+                                        }
+                                    }
+                            ) {
                                 Box(
                                     modifier = Modifier
                                         .size(96.dp)
                                         .clip(RoundedCornerShape(10.dp))
                                         .background(colors.placeholder)
-                                        .clickable { viewerIndex = index }
+                                        .clickable { if (tapAllowed()) viewerIndex = index }
                                 ) {
-                                    if (bmp != null) {
+                                    if (item.bmp != null) {
                                         Image(
-                                            bitmap = bmp.asImageBitmap(),
+                                            bitmap = item.bmp.asImageBitmap(),
                                             contentDescription = null,
                                             contentScale = ContentScale.Crop,
                                             modifier = Modifier.fillMaxSize()
                                         )
                                     }
-                                    if (rep == index) {
+                                    if (isRep) {
                                         Icon(
                                             Icons.Filled.CheckCircle,
                                             contentDescription = "대표",
@@ -650,8 +876,10 @@ fun ExtraArtsManageDialog(
                                     }
                                     IconButton(
                                         onClick = {
-                                            store.remove(album.path, index)
-                                            version++
+                                            if (tapAllowed()) {
+                                                store.remove(album.path, index)
+                                                version++
+                                            }
                                         },
                                         modifier = Modifier
                                             .align(Alignment.BottomEnd)
@@ -666,9 +894,9 @@ fun ExtraArtsManageDialog(
                                     }
                                 }
                                 Text(
-                                    if (rep == index) "대표" else "${index + 1}",
+                                    if (isRep) "대표" else "${index + 1}",
                                     fontSize = 11.sp,
-                                    color = if (rep == index) colors.accent else colors.textSecondary
+                                    color = if (isRep) colors.accent else colors.textSecondary
                                 )
                             }
                         }
@@ -676,7 +904,7 @@ fun ExtraArtsManageDialog(
                 }
                 Spacer(Modifier.height(8.dp))
                 Text(
-                    "이미지를 누르면 크게 보입니다. (좌우로 넘기기 / 다시 누르면 닫힘)\n큰 화면의 「대표로 설정」으로 대표 앨범아트를 지정합니다.",
+                    "이미지를 누르면 크게 보입니다. (좌우로 넘기기 / 다시 누르면 닫힘)\n이미지를 길게 누른 채 끌면 순서를 바꿀 수 있어요.\n큰 화면의 「대표로 설정」으로 대표 앨범아트를 지정합니다.",
                     fontSize = 12.sp,
                     color = colors.textSecondary
                 )
@@ -823,9 +1051,18 @@ fun ExtraArtViewer(
     }
 }
 
+/** 크롭 대기 중인 이미지 (name = 원본 파일 이름, 중복 판별용) */
+private class PendingArt(val bmp: Bitmap, val name: String)
+
+private fun addedMessage(saved: Int, dup: Int): String {
+    val base = "${saved}장을 추가했어요"
+    return if (dup > 0) "$base (같은 이름 ${dup}장 제외)" else base
+}
+
 /**
  * 이미지 추가 플로우 (여러 장 한 번에 선택 가능).
- * 남은 슬롯만큼만 받아 두고, 크롭이 필요한 것은 순서대로 ImageCropDialog 표시.
+ * - 같은 이름의 파일은 하나만 반영: 이번에 고른 것끼리, 그리고 이미 추가된 이미지와도 비교
+ * - 남은 슬롯만큼만 받아 두고, 크롭이 필요한 것은 순서대로 ImageCropDialog 표시.
  */
 @Composable
 fun ExtraArtAddHandler(
@@ -837,9 +1074,10 @@ fun ExtraArtAddHandler(
     val ctx = LocalContext.current
     val scope = rememberCoroutineScope()
     // 아직 처리하지 않은 비트맵 큐
-    var queue by remember { mutableStateOf<List<Bitmap>>(emptyList()) }
+    var queue by remember { mutableStateOf<List<PendingArt>>(emptyList()) }
     var queueTotal by remember { mutableIntStateOf(0) }
     var savedCount by remember { mutableIntStateOf(0) }
+    var dupCount by remember { mutableIntStateOf(0) }
 
     val picker = rememberLauncherForActivityResult(
         contract = ActivityResultContracts.GetMultipleContents()
@@ -849,27 +1087,48 @@ fun ExtraArtAddHandler(
             return@rememberLauncherForActivityResult
         }
         scope.launch {
+            // 1) 같은 이름 걸러내기 (이름을 알 수 없는 파일은 걸러내지 않음)
+            val seen = store.namesOf(album.path).filter { it.isNotEmpty() }.toMutableSet()
+            val unique = mutableListOf<Pair<Uri, String>>()
+            var dup = 0
+            withContext(Dispatchers.IO) {
+                for (uri in uris) {
+                    val name = displayNameOf(ctx, uri)
+                    if (name.isNotEmpty() && !seen.add(name)) {
+                        dup++
+                    } else {
+                        unique.add(uri to name)
+                    }
+                }
+            }
+            dupCount = dup
+            if (unique.isEmpty()) {
+                Toast.makeText(ctx, "이미 추가된 이름의 이미지입니다 (${dup}장 제외)", Toast.LENGTH_SHORT).show()
+                onFinished()
+                return@launch
+            }
+
+            // 2) 개수 제한 (중복은 세지 않음)
             val remain = ExtraArtsStore.MAX - store.count(album.path)
             if (remain <= 0) {
                 Toast.makeText(ctx, "최대 ${ExtraArtsStore.MAX}장까지 추가할 수 있습니다", Toast.LENGTH_SHORT).show()
                 onFinished()
                 return@launch
             }
-            if (uris.size > remain) {
+            if (unique.size > remain) {
                 // 일부만 잘라 넣으면 무엇이 빠졌는지 알기 어려우므로, 아무것도 추가하지 않고 다시 선택하게 함
                 Toast.makeText(
                     ctx,
-                    "${uris.size}장을 선택했지만 남은 칸은 ${remain}장입니다.\n${remain}장 이하로 다시 선택해 주세요 (추가된 이미지 없음)",
+                    "${unique.size}장을 선택했지만 남은 칸은 ${remain}장입니다.\n${remain}장 이하로 다시 선택해 주세요 (추가된 이미지 없음)",
                     Toast.LENGTH_LONG
                 ).show()
                 onFinished()
                 return@launch
             }
-            val take = uris
 
-            val needCrop = mutableListOf<Bitmap>()
+            val needCrop = mutableListOf<PendingArt>()
             var direct = 0
-            for (uri in take) {
+            for ((uri, name) in unique) {
                 val bmp = withContext(Dispatchers.IO) { loadBitmapFromUri(ctx, uri, 4096) }
                 if (bmp == null) continue
                 // 정사각(또는 거의 정사각)이면 크롭 UI 없이 바로 저장
@@ -878,18 +1137,18 @@ fun ExtraArtAddHandler(
                 if (almostSquare) {
                     val toSave = if (bmp.width == bmp.height) bmp
                     else centerCropSquare(bmp, minOf(bmp.width, bmp.height))
-                    val ok = withContext(Dispatchers.IO) { store.add(album.path, toSave) }
+                    val ok = withContext(Dispatchers.IO) { store.add(album.path, toSave, name) }
                     if (toSave !== bmp) toSave.recycle()
                     bmp.recycle()
                     if (ok != null) direct++
                 } else {
-                    needCrop.add(bmp)
+                    needCrop.add(PendingArt(bmp, name))
                 }
             }
             savedCount = direct
             if (needCrop.isEmpty()) {
                 if (direct > 0) {
-                    Toast.makeText(ctx, "${direct}장을 추가했어요", Toast.LENGTH_SHORT).show()
+                    Toast.makeText(ctx, addedMessage(direct, dup), Toast.LENGTH_SHORT).show()
                 } else {
                     Toast.makeText(ctx, "추가할 이미지를 읽지 못했습니다", Toast.LENGTH_SHORT).show()
                 }
@@ -916,18 +1175,18 @@ fun ExtraArtAddHandler(
     if (current != null) {
         val idx = queueTotal - queue.size + 1
         ImageCropDialog(
-            source = current,
+            source = current.bmp,
             progressLabel = if (queueTotal > 1) "$idx / $queueTotal" else null,
             onConfirm = { cropped ->
                 scope.launch {
-                    val ok = withContext(Dispatchers.IO) { store.add(album.path, cropped) }
-                    current.recycle()
-                    if (cropped !== current) cropped.recycle()
+                    val ok = withContext(Dispatchers.IO) { store.add(album.path, cropped, current.name) }
+                    current.bmp.recycle()
+                    if (cropped !== current.bmp) cropped.recycle()
                     if (ok != null) savedCount++
                     val rest = queue.drop(1)
                     if (rest.isEmpty()) {
                         queue = emptyList()
-                        Toast.makeText(ctx, "${savedCount}장을 추가했어요", Toast.LENGTH_SHORT).show()
+                        Toast.makeText(ctx, addedMessage(savedCount, dupCount), Toast.LENGTH_SHORT).show()
                         onFinished()
                     } else {
                         queue = rest
@@ -936,13 +1195,13 @@ fun ExtraArtAddHandler(
             },
             onDismiss = {
                 // 현재 것만 건너뛰고 다음으로, 남은 것도 취소하려면 큐 비우기
-                current.recycle()
+                current.bmp.recycle()
                 val rest = queue.drop(1)
                 // 나머지 비트맵 정리
-                rest.forEach { it.recycle() }
+                rest.forEach { it.bmp.recycle() }
                 queue = emptyList()
                 if (savedCount > 0) {
-                    Toast.makeText(ctx, "${savedCount}장을 추가했어요", Toast.LENGTH_SHORT).show()
+                    Toast.makeText(ctx, addedMessage(savedCount, dupCount), Toast.LENGTH_SHORT).show()
                 }
                 onFinished()
             }
