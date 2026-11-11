@@ -749,6 +749,7 @@ fun ExtraArtsManageDialog(
 }
 
 /** 추가 이미지 크게 보기: 좌우 스와이프로 다음/이전, 화면을 한 번 누르면 닫힘 */
+@OptIn(androidx.compose.foundation.ExperimentalFoundationApi::class)
 @Composable
 fun ExtraArtViewer(
     album: Album,
