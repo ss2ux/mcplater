@@ -246,8 +246,9 @@ fun loadBitmapFromUri(ctx: Context, uri: Uri, maxSide: Int = 4096): Bitmap? {
 
 /**
  * 정사각(1500×1500) 구역 선택 크롭 UI.
- * - 세로로 긴 이미지(height > width): 세로가 프레임에 꽉 차게 고정, 위·아래만 이동
- * - 그 외: 전체 보이기(contain) 시작 후 핀치 확대 + 자유 이동
+ * - 세로로 긴 이미지: 가로가 프레임에 맞게 고정, 위·아래만 이동
+ * - 가로로 긴 이미지: 세로가 프레임에 맞게 고정, 좌·우만 이동
+ * - 정사각: 핀치 확대 + 자유 이동
  */
 @Composable
 fun ImageCropDialog(
@@ -259,6 +260,7 @@ fun ImageCropDialog(
 ) {
     val target = ExtraArtsStore.TARGET
     val isPortrait = source.height > source.width
+    val isLandscape = source.width > source.height
 
     var userScale by remember { mutableFloatStateOf(1f) }
     var offsetX by remember { mutableFloatStateOf(0f) }
@@ -284,10 +286,13 @@ fun ImageCropDialog(
                 modifier = Modifier.padding(bottom = 4.dp)
             )
             Text(
-                if (isPortrait) {
-                    "세로 이미지는 가로가 앨범에 맞게 고정됩니다.\n위·아래로만 움직여 구간을 고르세요.\n화면 안이 ${target}×${target}으로 저장됩니다."
-                } else {
-                    "핀치로 확대·축소, 드래그로 위치를 맞춘 뒤 확인하세요.\n화면 안 전체가 ${target}×${target}으로 저장됩니다."
+                when {
+                    isPortrait ->
+                        "세로 이미지는 가로가 앨범에 맞게 고정됩니다.\n위·아래로만 움직여 구간을 고르세요.\n화면 안이 ${target}×${target}으로 저장됩니다."
+                    isLandscape ->
+                        "가로 이미지는 세로가 앨범에 맞게 확대됩니다.\n좌·우로만 움직여 구간을 고르세요.\n화면 안이 ${target}×${target}으로 저장됩니다."
+                    else ->
+                        "핀치로 확대·축소, 드래그로 위치를 맞춘 뒤 확인하세요.\n화면 안 전체가 ${target}×${target}으로 저장됩니다."
                 },
                 fontSize = 13.sp,
                 color = Color(0xFFAAAAAA),
@@ -305,25 +310,31 @@ fun ImageCropDialog(
                 androidx.compose.foundation.Canvas(
                     modifier = Modifier
                         .fillMaxSize()
-                        .pointerInput(isPortrait, source.width, source.height) {
+                        .pointerInput(isPortrait, isLandscape, source.width, source.height) {
                             detectTransformGestures { _, pan, zoom, _ ->
-                                if (isPortrait) {
-                                    // 가로 고정·확대 없음, 위아래만. 범위는 뷰 크기 기준으로 대략 제한
-                                    // pointerInput 의 size 는 IntSize (minDimension 없음)
-                                    val vp = min(size.width, size.height).toFloat()
-                                    if (vp > 0f && source.width > 0) {
+                                val vp = min(size.width, size.height).toFloat()
+                                when {
+                                    isPortrait && vp > 0f && source.width > 0 -> {
+                                        // 가로 고정, 위아래만
                                         val scaledH = source.height * (vp / source.width)
                                         val minTop = vp - scaledH
                                         offsetY = (offsetY + pan.y).coerceIn(minTop, 0f)
-                                    } else {
+                                        offsetX = 0f
+                                        userScale = 1f
+                                    }
+                                    isLandscape && vp > 0f && source.height > 0 -> {
+                                        // 세로 고정, 좌우만
+                                        val scaledW = source.width * (vp / source.height)
+                                        val minLeft = vp - scaledW
+                                        offsetX = (offsetX + pan.x).coerceIn(minLeft, 0f)
+                                        offsetY = 0f
+                                        userScale = 1f
+                                    }
+                                    else -> {
+                                        userScale = (userScale * zoom).coerceIn(1f, 10f)
+                                        offsetX += pan.x
                                         offsetY += pan.y
                                     }
-                                    offsetX = 0f
-                                    userScale = 1f
-                                } else {
-                                    userScale = (userScale * zoom).coerceIn(1f, 10f)
-                                    offsetX += pan.x
-                                    offsetY += pan.y
                                 }
                             }
                         }
@@ -337,7 +348,8 @@ fun ImageCropDialog(
                             userScale = userScale,
                             offsetX = offsetX,
                             offsetY = offsetY,
-                            portraitLock = isPortrait
+                            portraitLock = isPortrait,
+                            landscapeLock = isLandscape
                         )
                         val scaledW = source.width * displayScale
                         val scaledH = source.height * displayScale
@@ -382,7 +394,8 @@ fun ImageCropDialog(
                             offsetX = offsetX,
                             offsetY = offsetY,
                             target = target,
-                            portraitLock = isPortrait
+                            portraitLock = isPortrait,
+                            landscapeLock = isLandscape
                         )
                     } catch (_: Exception) {
                         centerCropSquare(source, target)
@@ -398,8 +411,8 @@ fun ImageCropDialog(
 
 /**
  * 표시용 스케일/위치.
- * portraitLock: 가로가 뷰에 딱 맞게(scale = view/width). 세로는 넘치고 위·아래 이동만.
- *             offsetY 는 [view-scaledH, 0] 범위로 클램프해 빈 칸이 안 보이게 함.
+ * portraitLock: 가로가 뷰에 딱 맞게 → 위·아래 패닝
+ * landscapeLock: 세로가 뷰에 딱 맞게 → 좌·우 패닝
  */
 private fun cropDisplayParams(
     srcW: Int,
@@ -408,25 +421,37 @@ private fun cropDisplayParams(
     userScale: Float,
     offsetX: Float,
     offsetY: Float,
-    portraitLock: Boolean
+    portraitLock: Boolean,
+    landscapeLock: Boolean = false
 ): Triple<Float, Float, Float> {
     val displayScale: Float
     val left: Float
     val top: Float
-    if (portraitLock) {
-        // 가로 꽉 참 → 세로는 프레임보다 김 → 위아래 패닝
-        displayScale = viewPx / srcW
-        val scaledH = srcH * displayScale
-        left = 0f
-        val minTop = viewPx - scaledH   // 보통 음수
-        top = offsetY.coerceIn(minTop, 0f)
-    } else {
-        val baseScale = min(viewPx / srcW, viewPx / srcH)
-        displayScale = baseScale * userScale.coerceAtLeast(1f)
-        val scaledW = srcW * displayScale
-        val scaledH = srcH * displayScale
-        left = (viewPx - scaledW) / 2f + offsetX
-        top = (viewPx - scaledH) / 2f + offsetY
+    when {
+        portraitLock && srcW > 0 -> {
+            // 가로 꽉 참 → 세로는 프레임보다 김 → 위아래 패닝
+            displayScale = viewPx / srcW
+            val scaledH = srcH * displayScale
+            left = 0f
+            val minTop = viewPx - scaledH
+            top = offsetY.coerceIn(minTop, 0f)
+        }
+        landscapeLock && srcH > 0 -> {
+            // 세로 꽉 참 → 가로는 프레임보다 넓음 → 좌우 패닝
+            displayScale = viewPx / srcH
+            val scaledW = srcW * displayScale
+            top = 0f
+            val minLeft = viewPx - scaledW
+            left = offsetX.coerceIn(minLeft, 0f)
+        }
+        else -> {
+            val baseScale = min(viewPx / srcW, viewPx / srcH)
+            displayScale = baseScale * userScale.coerceAtLeast(1f)
+            val scaledW = srcW * displayScale
+            val scaledH = srcH * displayScale
+            left = (viewPx - scaledW) / 2f + offsetX
+            top = (viewPx - scaledH) / 2f + offsetY
+        }
     }
     return Triple(displayScale, left, top)
 }
@@ -439,7 +464,8 @@ private fun cropFromView(
     offsetX: Float,
     offsetY: Float,
     target: Int,
-    portraitLock: Boolean
+    portraitLock: Boolean,
+    landscapeLock: Boolean = false
 ): Bitmap {
     if (viewPx <= 0f) return centerCropSquare(src, target)
 
@@ -450,7 +476,8 @@ private fun cropFromView(
         userScale = userScale,
         offsetX = offsetX,
         offsetY = offsetY,
-        portraitLock = portraitLock
+        portraitLock = portraitLock,
+        landscapeLock = landscapeLock
     )
 
     var srcX = (0f - imgLeft) / displayScale
