@@ -5,7 +5,10 @@ import android.graphics.Bitmap
 import android.graphics.BitmapFactory
 import android.net.Uri
 import android.widget.Toast
+import android.content.Intent
 import androidx.activity.compose.rememberLauncherForActivityResult
+import androidx.activity.result.PickVisualMediaRequest
+import androidx.activity.result.contract.ActivityResultContract
 import androidx.activity.result.contract.ActivityResultContracts
 import androidx.compose.foundation.Image
 import androidx.compose.foundation.background
@@ -19,6 +22,9 @@ import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
+import androidx.compose.foundation.pager.HorizontalPager
+import androidx.compose.foundation.pager.rememberPagerState
+import androidx.compose.foundation.interaction.MutableInteractionSource
 import androidx.compose.foundation.layout.aspectRatio
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
@@ -38,6 +44,7 @@ import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
+import androidx.compose.runtime.produceState
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
@@ -72,8 +79,8 @@ import kotlin.math.max
 import kotlin.math.min
 
 /**
- * 앨범별 추가 이미지(최대 5장) 저장소.
- * - 파일: filesDir/extra_arts/<albumKey>/0.jpg ~ 4.jpg
+ * 앨범별 추가 이미지(최대 20장) 저장소.
+ * - 파일: filesDir/extra_arts/<albumKey>/0.jpg ~ 19.jpg
  * - 메타: SharedPreferences "extra_arts" 에 앨범키별 "count" / "rep" (대표 인덱스, -1이면 내장 아트)
  */
 class ExtraArtsStore private constructor(private val ctx: Context) {
@@ -151,7 +158,7 @@ class ExtraArtsStore private constructor(private val ctx: Context) {
 
     /**
      * Bitmap을 1500x1500 JPEG로 저장하고 인덱스를 반환.
-     * 이미 5장이면 null.
+     * 이미 MAX장이면 null.
      */
     fun add(albumPath: String, bmp: Bitmap): Int? {
         val c = count(albumPath)
@@ -199,6 +206,19 @@ class ExtraArtsStore private constructor(private val ctx: Context) {
         ArtRefresh.forceBump(albumPath)
     }
 
+    /** 추가 이미지 전부 삭제 (대표는 내장 아트로 복귀) */
+    fun removeAll(albumPath: String) {
+        val dir = dirOf(albumPath)
+        dir.listFiles()?.forEach { it.delete() }
+        prefs.edit()
+            .putInt("${keyOf(albumPath)}_count", 0)
+            .putInt("${keyOf(albumPath)}_rep", -1)
+            .apply()
+        bump(albumPath)
+        ArtCache.remove(albumPath)
+        ArtRefresh.forceBump(albumPath)
+    }
+
     /** 대표 추가 이미지가 있으면 그걸, 없으면 null (내장 아트 사용) */
     fun loadRepBitmap(albumPath: String, maxSide: Int = 400): Bitmap? {
         val rep = repIndex(albumPath)
@@ -207,7 +227,7 @@ class ExtraArtsStore private constructor(private val ctx: Context) {
     }
 
     companion object {
-        const val MAX = 10
+        const val MAX = 20
         const val TARGET = 1500
 
         @Volatile
@@ -575,6 +595,9 @@ fun ExtraArtsManageDialog(
     val count = remember(album.path, version, store.versionOf(album.path)) { store.count(album.path) }
     val rep = remember(album.path, version, store.versionOf(album.path)) { store.repIndex(album.path) }
 
+    var viewerIndex by remember { mutableStateOf<Int?>(null) }
+    var confirmDeleteAll by remember { mutableStateOf(false) }
+
     // 썸네일 로드
     var thumbs by remember { mutableStateOf<List<Bitmap?>>(emptyList()) }
     LaunchedEffect(album.path, version, store.versionOf(album.path)) {
@@ -607,12 +630,7 @@ fun ExtraArtsManageDialog(
                                         .size(96.dp)
                                         .clip(RoundedCornerShape(10.dp))
                                         .background(colors.placeholder)
-                                        .clickable {
-                                            // 탭 = 대표로 설정
-                                            store.setRepIndex(album.path, index)
-                                            version++
-                                            Toast.makeText(ctx, "대표 앨범아트로 설정했어요", Toast.LENGTH_SHORT).show()
-                                        }
+                                        .clickable { viewerIndex = index }
                                 ) {
                                     if (bmp != null) {
                                         Image(
@@ -661,7 +679,7 @@ fun ExtraArtsManageDialog(
                 }
                 Spacer(Modifier.height(8.dp))
                 Text(
-                    "이미지를 누르면 대표 앨범아트로 지정됩니다.\n내장 아트로 되돌리려면 아래에서.",
+                    "이미지를 누르면 크게 보입니다. (좌우로 넘기기 / 다시 누르면 닫힘)\n큰 화면의 「대표로 설정」으로 대표 앨범아트를 지정합니다.",
                     fontSize = 12.sp,
                     color = colors.textSecondary
                 )
@@ -670,7 +688,12 @@ fun ExtraArtsManageDialog(
         confirmButton = {
             Row {
                 if (count < ExtraArtsStore.MAX) {
-                    TextButton(onClick = onRequestAdd) { Text("이미지 추가") }
+                    TextButton(onClick = onRequestAdd) { Text("추가") }
+                }
+                if (count > 0) {
+                    TextButton(onClick = { confirmDeleteAll = true }) {
+                        Text("모두 삭제", color = Color(0xFFE53935))
+                    }
                 }
                 if (rep >= 0) {
                     TextButton(onClick = {
@@ -683,6 +706,123 @@ fun ExtraArtsManageDialog(
             }
         }
     )
+
+    if (confirmDeleteAll) {
+        AlertDialog(
+            onDismissRequest = { confirmDeleteAll = false },
+            title = { Text("모두 삭제") },
+            text = { Text("추가 이미지 ${count}장을 모두 삭제할까요?\n삭제하면 되돌릴 수 없습니다.") },
+            confirmButton = {
+                TextButton(onClick = {
+                    store.removeAll(album.path)
+                    version++
+                    confirmDeleteAll = false
+                    viewerIndex = null
+                    Toast.makeText(ctx, "추가 이미지를 모두 삭제했어요", Toast.LENGTH_SHORT).show()
+                }) { Text("삭제", color = Color(0xFFE53935)) }
+            },
+            dismissButton = {
+                TextButton(onClick = { confirmDeleteAll = false }) { Text("취소") }
+            }
+        )
+    }
+
+    viewerIndex?.let { start ->
+        if (count > 0) {
+            ExtraArtViewer(
+                album = album,
+                store = store,
+                count = count,
+                rep = rep,
+                startIndex = start.coerceIn(0, count - 1),
+                onSetRep = { idx ->
+                    store.setRepIndex(album.path, idx)
+                    version++
+                    Toast.makeText(ctx, "대표 앨범아트로 설정했어요", Toast.LENGTH_SHORT).show()
+                },
+                onDismiss = { viewerIndex = null }
+            )
+        } else {
+            viewerIndex = null
+        }
+    }
+}
+
+/** 추가 이미지 크게 보기: 좌우 스와이프로 다음/이전, 화면을 한 번 누르면 닫힘 */
+@Composable
+fun ExtraArtViewer(
+    album: Album,
+    store: ExtraArtsStore,
+    count: Int,
+    rep: Int,
+    startIndex: Int,
+    onSetRep: (Int) -> Unit,
+    onDismiss: () -> Unit
+) {
+    val pagerState = rememberPagerState(initialPage = startIndex) { count }
+    Dialog(
+        onDismissRequest = onDismiss,
+        properties = DialogProperties(usePlatformDefaultWidth = false)
+    ) {
+        Box(
+            modifier = Modifier
+                .fillMaxSize()
+                .background(Color(0xE6000000))
+        ) {
+            HorizontalPager(
+                state = pagerState,
+                modifier = Modifier.fillMaxSize()
+            ) { page ->
+                val bmp by produceState<Bitmap?>(null, album.path, page) {
+                    value = withContext(Dispatchers.IO) { store.loadBitmap(album.path, page, 1500) }
+                }
+                Box(
+                    modifier = Modifier
+                        .fillMaxSize()
+                        .clickable(
+                            interactionSource = remember { MutableInteractionSource() },
+                            indication = null
+                        ) { onDismiss() },
+                    contentAlignment = Alignment.Center
+                ) {
+                    bmp?.let {
+                        Image(
+                            bitmap = it.asImageBitmap(),
+                            contentDescription = null,
+                            contentScale = ContentScale.Fit,
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .aspectRatio(1f)
+                        )
+                    }
+                }
+            }
+
+            Text(
+                "${pagerState.currentPage + 1} / $count",
+                color = Color.White,
+                fontSize = 14.sp,
+                modifier = Modifier
+                    .align(Alignment.TopCenter)
+                    .padding(top = 40.dp)
+            )
+
+            val cur = pagerState.currentPage
+            TextButton(
+                onClick = { onSetRep(cur) },
+                enabled = rep != cur,
+                modifier = Modifier
+                    .align(Alignment.BottomCenter)
+                    .padding(bottom = 40.dp)
+                    .background(Color(0x66FFFFFF), RoundedCornerShape(24.dp))
+            ) {
+                Text(
+                    if (rep == cur) "현재 대표 앨범아트" else "대표로 설정",
+                    color = Color.White
+                )
+            }
+        }
+    }
 }
 
 /**
@@ -704,7 +844,7 @@ fun ExtraArtAddHandler(
     var savedCount by remember { mutableIntStateOf(0) }
 
     val picker = rememberLauncherForActivityResult(
-        contract = ActivityResultContracts.GetMultipleContents()
+        contract = LimitedImagePicker()
     ) { uris: List<Uri> ->
         if (uris.isEmpty()) {
             onFinished()
@@ -766,7 +906,7 @@ fun ExtraArtAddHandler(
                 Toast.makeText(ctx, "최대 ${ExtraArtsStore.MAX}장까지 추가할 수 있습니다", Toast.LENGTH_SHORT).show()
                 onFinished()
             } else {
-                picker.launch("image/*")
+                picker.launch(ExtraArtsStore.MAX - store.count(album.path))
             }
         }
     }
@@ -806,5 +946,34 @@ fun ExtraArtAddHandler(
                 onFinished()
             }
         )
+    }
+}
+
+/**
+ * 남은 슬롯 수(maxItems)까지만 선택 가능한 이미지 선택기.
+ * - 시스템 포토 피커의 EXTRA_PICK_IMAGES_MAX 로 선택 개수를 제한 (한도에 닿으면 더 이상 선택 불가)
+ * - 1장만 남았으면 단일 선택, 포토 피커를 못 쓰는 기기는 시스템 기본 동작(이 경우 초과분은 호출부에서 자름)
+ */
+class LimitedImagePicker : ActivityResultContract<Int, List<Uri>>() {
+    override fun createIntent(context: Context, input: Int): Intent {
+        val req = PickVisualMediaRequest(ActivityResultContracts.PickVisualMedia.ImageOnly)
+        val limit = runCatching { android.provider.MediaStore.getPickImagesMaxLimit() }
+            .getOrDefault(100)
+        val n = input.coerceIn(1, limit)
+        return if (n <= 1) {
+            ActivityResultContracts.PickVisualMedia().createIntent(context, req)
+        } else {
+            ActivityResultContracts.PickMultipleVisualMedia(n).createIntent(context, req)
+        }
+    }
+
+    override fun parseResult(resultCode: Int, intent: Intent?): List<Uri> {
+        if (resultCode != android.app.Activity.RESULT_OK || intent == null) return emptyList()
+        val out = LinkedHashSet<Uri>()
+        intent.clipData?.let { cd ->
+            for (i in 0 until cd.itemCount) cd.getItemAt(i).uri?.let { out.add(it) }
+        }
+        intent.data?.let { out.add(it) }
+        return out.toList()
     }
 }
