@@ -270,23 +270,25 @@ fun PlayerScreen(
         cycleImages.getOrNull(imageIndex.coerceIn(0, cycleImages.lastIndex))
     } else cover
 
-    // 슬라이드쇼
+    // 슬라이드쇼 (간격은 설정에서 3/5/7/9/11초, 기본 5초)
+    val prefs = remember { context.getSharedPreferences("prefs", Context.MODE_PRIVATE) }
+    val slideSec = prefsArtSlideSec(prefs)
     var showSlideControls by remember { mutableStateOf(false) }
     var slidePlaying by remember { mutableStateOf(false) }
-    LaunchedEffect(slidePlaying, imageIndex, cycleImages.size) {
+    LaunchedEffect(slidePlaying, imageIndex, cycleImages.size, slideSec) {
         if (!slidePlaying || cycleImages.size <= 1) return@LaunchedEffect
         while (slidePlaying) {
-            delay(3000)
+            delay(slideSec * 1000L)
             if (slidePlaying && cycleImages.isNotEmpty()) {
                 imageIndex = (imageIndex + 1) % cycleImages.size
             }
         }
     }
-    // 컨트롤 오버레이 자동 숨김
-    LaunchedEffect(showSlideControls) {
+    // 컨트롤 오버레이: 짧게 보여 주고 바로 숨김 (재생 중에도 1.2초 후 숨김)
+    LaunchedEffect(showSlideControls, slidePlaying) {
         if (showSlideControls) {
-            delay(4000)
-            if (!slidePlaying) showSlideControls = false
+            delay(1200)
+            showSlideControls = false
         }
     }
 

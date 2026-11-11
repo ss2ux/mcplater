@@ -3,7 +3,6 @@ package com.ss2ux.mplater
 import android.content.Context
 import android.graphics.Bitmap
 import android.graphics.BitmapFactory
-import android.graphics.Matrix
 import android.net.Uri
 import android.widget.Toast
 import androidx.activity.compose.rememberLauncherForActivityResult
@@ -58,14 +57,19 @@ import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
+import androidx.compose.ui.window.Dialog
+import androidx.compose.ui.window.DialogProperties
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
 import java.io.File
 import java.io.FileOutputStream
 import java.security.MessageDigest
+import kotlin.math.max
+import kotlin.math.min
 
 /**
  * 앨범별 추가 이미지(최대 5장) 저장소.
@@ -241,9 +245,11 @@ fun loadBitmapFromUri(ctx: Context, uri: Uri, maxSide: Int = 4096): Bitmap? {
 }
 
 /**
- * 큰 이미지를 정사각으로 자르는 간단 크롭 UI.
- * 사용자는 핀치/드래그로 위치를 맞춘 뒤 확인.
- * 결과 Bitmap은 항상 TARGET x TARGET.
+ * 전체 이미지를 보여 주고, 사용자가 정사각(1500×1500) 구역을 직접 고르는 크롭 UI.
+ * Canvas로 직접 그려서 표시 좌표와 크롭 좌표가 항상 일치한다.
+ * - 시작: 이미지 전체가 보이도록 contain
+ * - 핀치/드래그로 확대·이동
+ * - 확인 시 뷰 전체가 가리키는 소스 영역을 잘라 1500×1500 저장
  */
 @Composable
 fun ImageCropDialog(
@@ -252,103 +258,165 @@ fun ImageCropDialog(
     onDismiss: () -> Unit
 ) {
     val target = ExtraArtsStore.TARGET
-    var scale by remember { mutableFloatStateOf(1f) }
+    // userScale 1f = contain(전체 보임). 1 이상만 허용(축소로 빈 공간 생기는 것 방지)
+    var userScale by remember { mutableFloatStateOf(1f) }
     var offsetX by remember { mutableFloatStateOf(0f) }
     var offsetY by remember { mutableFloatStateOf(0f) }
+    var viewPx by remember { mutableFloatStateOf(0f) }
 
-    // 초기 스케일: 짧은 쪽이 뷰포트에 맞게
-    LaunchedEffect(source) {
-        // 실제 뷰 크기는 BoxWithConstraints에서 잡음
-    }
+    val imageBitmap = remember(source) { source.asImageBitmap() }
 
-    AlertDialog(
+    Dialog(
         onDismissRequest = onDismiss,
-        title = { Text("이미지 자르기 (정사각)") },
-        text = {
-            Column {
-                Text(
-                    "드래그로 위치를, 핀치로 확대해 주세요.\n최종 크기는 ${target}×${target}입니다.",
-                    fontSize = 13.sp,
-                    color = Color.Gray
-                )
-                Spacer(Modifier.height(8.dp))
-                BoxWithConstraints(
-                    modifier = Modifier
-                        .fillMaxWidth()
-                        .aspectRatio(1f)
-                        .clip(RoundedCornerShape(12.dp))
-                        .background(Color.Black)
-                        .border(2.dp, Color.White, RoundedCornerShape(12.dp))
-                ) {
-                    val viewSize = maxWidth
-                    // 초기 fit
-                    val initScale = remember(source, viewSize) {
-                        val vs = viewSize.value
-                        if (vs <= 0f) 1f
-                        else {
-                            val sx = vs / source.width
-                            val sy = vs / source.height
-                            maxOf(sx, sy) // 짧은 쪽이 차도록 (cover)
-                        }
-                    }
-                    // 첫 진입 시 스케일 적용
-                    LaunchedEffect(initScale) {
-                        if (scale == 1f) scale = initScale
-                    }
+        properties = DialogProperties(usePlatformDefaultWidth = false)
+    ) {
+        Column(
+            modifier = Modifier
+                .fillMaxWidth(0.96f)
+                .background(Color(0xFF1A1A1A), RoundedCornerShape(16.dp))
+                .padding(16.dp)
+        ) {
+            Text(
+                "자를 구역 선택",
+                fontSize = 18.sp,
+                color = Color.White,
+                modifier = Modifier.padding(bottom = 4.dp)
+            )
+            Text(
+                "핀치로 확대·축소, 드래그로 위치를 맞춘 뒤 확인하세요.\n화면 안 전체가 ${target}×${target}으로 저장됩니다.",
+                fontSize = 13.sp,
+                color = Color(0xFFAAAAAA),
+                modifier = Modifier.padding(bottom = 12.dp)
+            )
 
-                    Image(
-                        bitmap = source.asImageBitmap(),
-                        contentDescription = null,
-                        contentScale = ContentScale.None,
-                        modifier = Modifier
-                            .fillMaxSize()
-                            .graphicsLayer {
-                                scaleX = scale
-                                scaleY = scale
-                                translationX = offsetX
-                                translationY = offsetY
+            Box(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .aspectRatio(1f)
+                    .clip(RoundedCornerShape(12.dp))
+                    .background(Color.Black)
+                    .border(2.dp, Color.White, RoundedCornerShape(12.dp))
+            ) {
+                androidx.compose.foundation.Canvas(
+                    modifier = Modifier
+                        .fillMaxSize()
+                        .pointerInput(Unit) {
+                            detectTransformGestures { _, pan, zoom, _ ->
+                                userScale = (userScale * zoom).coerceIn(1f, 10f)
+                                offsetX += pan.x
+                                offsetY += pan.y
                             }
-                            .pointerInput(Unit) {
-                                detectTransformGestures { _, pan, zoom, _ ->
-                                    scale = (scale * zoom).coerceIn(0.3f, 8f)
-                                    offsetX += pan.x
-                                    offsetY += pan.y
-                                }
-                            }
-                    )
+                        }
+                ) {
+                    val vp = size.minDimension
+                    if (vp > 0f) {
+                        // side effect 없이 그리기용 로컬 계산
+                        if (viewPx != vp) {
+                            // viewPx 갱신은 아래 LaunchedEffect 대신 여기서는 읽기만
+                        }
+                        val baseScale = min(vp / source.width, vp / source.height)
+                        val displayScale = baseScale * userScale
+                        val scaledW = source.width * displayScale
+                        val scaledH = source.height * displayScale
+                        val left = (vp - scaledW) / 2f + offsetX
+                        val top = (vp - scaledH) / 2f + offsetY
+
+                        drawImage(
+                            image = imageBitmap,
+                            dstOffset = androidx.compose.ui.unit.IntOffset(left.toInt(), top.toInt()),
+                            dstSize = androidx.compose.ui.unit.IntSize(
+                                scaledW.toInt().coerceAtLeast(1),
+                                scaledH.toInt().coerceAtLeast(1)
+                            )
+                        )
+                    }
+                }
+
+                // viewPx 를 레이아웃에서 갱신
+                BoxWithConstraints(modifier = Modifier.fillMaxSize()) {
+                    val density = LocalDensity.current
+                    val px = with(density) { maxWidth.toPx() }
+                    LaunchedEffect(px) { viewPx = px }
+                }
+
+                // 모서리 가이드
+                val corner = Modifier.size(28.dp).border(3.dp, Color.White)
+                Box(modifier = Modifier.align(Alignment.TopStart).then(corner))
+                Box(modifier = Modifier.align(Alignment.TopEnd).then(corner))
+                Box(modifier = Modifier.align(Alignment.BottomStart).then(corner))
+                Box(modifier = Modifier.align(Alignment.BottomEnd).then(corner))
+            }
+
+            Spacer(Modifier.height(16.dp))
+            Row(
+                modifier = Modifier.fillMaxWidth(),
+                horizontalArrangement = Arrangement.End
+            ) {
+                TextButton(onClick = onDismiss) {
+                    Text("취소", color = Color(0xFFCCCCCC))
+                }
+                TextButton(onClick = {
+                    val result = try {
+                        cropFromView(
+                            src = source,
+                            viewPx = viewPx,
+                            userScale = userScale,
+                            offsetX = offsetX,
+                            offsetY = offsetY,
+                            target = target
+                        )
+                    } catch (_: Exception) {
+                        centerCropSquare(source, target)
+                    }
+                    onConfirm(result)
+                }) {
+                    Text("확인", color = Color.White)
                 }
             }
-        },
-        confirmButton = {
-            TextButton(onClick = {
-                // 뷰포트 기준으로 소스 좌표 계산 후 크롭 → 1500 스케일
-                // 단순화: 현재 보이는 중심 기준으로 정사각 추출
-                val result = try {
-                    cropToSquare(source, scale, offsetX, offsetY, target)
-                } catch (_: Exception) {
-                    // 실패 시 센터 크롭
-                    centerCropSquare(source, target)
-                }
-                onConfirm(result)
-            }) { Text("확인") }
-        },
-        dismissButton = {
-            TextButton(onClick = onDismiss) { Text("취소") }
         }
-    )
+    }
 }
 
-/** 대략적인 크롭 (뷰 변환을 단순 반영). 실패하면 센터 크롭으로 폴백 */
-private fun cropToSquare(
+/**
+ * 뷰 변환 → 소스 좌표 역변환 후 정사각 크롭 → target 스케일.
+ * Canvas 그릴 때와 동일한 수식 사용.
+ */
+private fun cropFromView(
     src: Bitmap,
-    scale: Float,
+    viewPx: Float,
+    userScale: Float,
     offsetX: Float,
     offsetY: Float,
     target: Int
 ): Bitmap {
-    // 정확한 역변환은 뷰 크기가 필요해서, 여기서는 안전하게 센터 크롭 사용
-    // (실사용에서 더 정밀하게 하려면 뷰 픽셀 크기를 함께 넘겨야 함)
-    return centerCropSquare(src, target)
+    if (viewPx <= 0f) return centerCropSquare(src, target)
+
+    val baseScale = min(viewPx / src.width, viewPx / src.height)
+    val displayScale = baseScale * userScale.coerceAtLeast(1f)
+
+    val scaledW = src.width * displayScale
+    val scaledH = src.height * displayScale
+    val imgLeft = (viewPx - scaledW) / 2f + offsetX
+    val imgTop = (viewPx - scaledH) / 2f + offsetY
+
+    var srcX = (0f - imgLeft) / displayScale
+    var srcY = (0f - imgTop) / displayScale
+    var srcSize = viewPx / displayScale
+
+    if (srcSize > src.width) srcSize = src.width.toFloat()
+    if (srcSize > src.height) srcSize = src.height.toFloat()
+    srcX = srcX.coerceIn(0f, (src.width - srcSize).coerceAtLeast(0f))
+    srcY = srcY.coerceIn(0f, (src.height - srcSize).coerceAtLeast(0f))
+
+    val x = srcX.toInt().coerceIn(0, max(0, src.width - 1))
+    val y = srcY.toInt().coerceIn(0, max(0, src.height - 1))
+    val side = srcSize.toInt().coerceIn(1, min(src.width - x, src.height - y))
+
+    val squared = Bitmap.createBitmap(src, x, y, side, side)
+    return if (side == target) squared
+    else Bitmap.createScaledBitmap(squared, target, target, true).also {
+        if (it !== squared) squared.recycle()
+    }
 }
 
 fun centerCropSquare(src: Bitmap, target: Int): Bitmap {
@@ -372,7 +440,6 @@ fun ExtraArtsManageDialog(
 ) {
     val colors = LocalAppColors.current
     val ctx = LocalContext.current
-    val scope = rememberCoroutineScope()
     var version by remember { mutableIntStateOf(0) }
     val count = remember(album.path, version, store.versionOf(album.path)) { store.count(album.path) }
     val rep = remember(album.path, version, store.versionOf(album.path)) { store.repIndex(album.path) }

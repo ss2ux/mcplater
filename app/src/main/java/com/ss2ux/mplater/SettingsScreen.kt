@@ -40,6 +40,7 @@ object PrefKeys {
     const val BT_PAUSE_ON_CHANGE = "btPauseOnChange"       // 외부기기 추가/제거 시 일시정지 (기본 true)
     const val BT_RESUME_ON_CONNECT = "btResumeOnConnect"   // 연결 시 이어서 재생 (기본 false)
     const val SLEEP_MINUTES = "sleepMinutes"               // 0=끔, 10~60
+    const val ART_SLIDE_SEC = "artSlideSec"                // 앨범아트 자동 넘김 간격(초). 3,5,7,9,11 (기본 5)
 }
 
 fun prefsBtPauseOnChange(prefs: SharedPreferences): Boolean =
@@ -47,6 +48,12 @@ fun prefsBtPauseOnChange(prefs: SharedPreferences): Boolean =
 
 fun prefsBtResumeOnConnect(prefs: SharedPreferences): Boolean =
     prefs.getBoolean(PrefKeys.BT_RESUME_ON_CONNECT, false)
+
+/** 앨범아트 슬라이드 간격(초). 허용값 외면 5 */
+fun prefsArtSlideSec(prefs: SharedPreferences): Int {
+    val v = prefs.getInt(PrefKeys.ART_SLIDE_SEC, 5)
+    return if (v in listOf(3, 5, 7, 9, 11)) v else 5
+}
 
 @Composable
 fun SettingsScreen(
@@ -166,6 +173,39 @@ fun SettingsScreen(
                 color = colors.textSecondary,
                 modifier = Modifier.padding(start = 12.dp, top = 0.dp, end = 12.dp, bottom = 4.dp)
             )
+
+            HorizontalDivider(modifier = Modifier.padding(vertical = 12.dp), color = colors.textSecondary.copy(alpha = 0.3f))
+
+            // ---- 앨범아트 슬라이드 ----
+            SectionTitle("앨범아트 슬라이드")
+            var artSlideSec by remember { mutableStateOf(prefsArtSlideSec(prefs)) }
+            Text(
+                "전체 재생 화면에서 추가 이미지를 자동으로 넘길 때 간격입니다.",
+                fontSize = 12.sp,
+                color = colors.textSecondary,
+                modifier = Modifier.padding(start = 12.dp, end = 12.dp, bottom = 4.dp)
+            )
+            listOf(3, 5, 7, 9, 11).forEach { sec ->
+                Row(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .clickable {
+                            artSlideSec = sec
+                            prefs.edit().putInt(PrefKeys.ART_SLIDE_SEC, sec).apply()
+                        }
+                        .padding(horizontal = 4.dp, vertical = 2.dp),
+                    verticalAlignment = Alignment.CenterVertically
+                ) {
+                    RadioButton(
+                        selected = artSlideSec == sec,
+                        onClick = {
+                            artSlideSec = sec
+                            prefs.edit().putInt(PrefKeys.ART_SLIDE_SEC, sec).apply()
+                        }
+                    )
+                    Text("${sec}초", color = colors.textPrimary)
+                }
+            }
 
             HorizontalDivider(modifier = Modifier.padding(vertical = 12.dp), color = colors.textSecondary.copy(alpha = 0.3f))
 
