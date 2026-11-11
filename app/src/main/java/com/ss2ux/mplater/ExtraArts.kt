@@ -5,10 +5,7 @@ import android.graphics.Bitmap
 import android.graphics.BitmapFactory
 import android.net.Uri
 import android.widget.Toast
-import android.content.Intent
 import androidx.activity.compose.rememberLauncherForActivityResult
-import androidx.activity.result.PickVisualMediaRequest
-import androidx.activity.result.contract.ActivityResultContract
 import androidx.activity.result.contract.ActivityResultContracts
 import androidx.compose.foundation.Image
 import androidx.compose.foundation.background
@@ -845,7 +842,7 @@ fun ExtraArtAddHandler(
     var savedCount by remember { mutableIntStateOf(0) }
 
     val picker = rememberLauncherForActivityResult(
-        contract = LimitedImagePicker()
+        contract = ActivityResultContracts.GetMultipleContents()
     ) { uris: List<Uri> ->
         if (uris.isEmpty()) {
             onFinished()
@@ -858,14 +855,17 @@ fun ExtraArtAddHandler(
                 onFinished()
                 return@launch
             }
-            val take = uris.take(remain)
             if (uris.size > remain) {
+                // 일부만 잘라 넣으면 무엇이 빠졌는지 알기 어려우므로, 아무것도 추가하지 않고 다시 선택하게 함
                 Toast.makeText(
                     ctx,
-                    "최대 ${ExtraArtsStore.MAX}장까지라 ${take.size}장만 가져옵니다",
-                    Toast.LENGTH_SHORT
+                    "${uris.size}장을 선택했지만 남은 칸은 ${remain}장입니다.\n${remain}장 이하로 다시 선택해 주세요 (추가된 이미지 없음)",
+                    Toast.LENGTH_LONG
                 ).show()
+                onFinished()
+                return@launch
             }
+            val take = uris
 
             val needCrop = mutableListOf<Bitmap>()
             var direct = 0
@@ -907,7 +907,7 @@ fun ExtraArtAddHandler(
                 Toast.makeText(ctx, "최대 ${ExtraArtsStore.MAX}장까지 추가할 수 있습니다", Toast.LENGTH_SHORT).show()
                 onFinished()
             } else {
-                picker.launch(ExtraArtsStore.MAX - store.count(album.path))
+                picker.launch("image/*")
             }
         }
     }
@@ -947,34 +947,5 @@ fun ExtraArtAddHandler(
                 onFinished()
             }
         )
-    }
-}
-
-/**
- * 남은 슬롯 수(maxItems)까지만 선택 가능한 이미지 선택기.
- * - 시스템 포토 피커의 EXTRA_PICK_IMAGES_MAX 로 선택 개수를 제한 (한도에 닿으면 더 이상 선택 불가)
- * - 1장만 남았으면 단일 선택, 포토 피커를 못 쓰는 기기는 시스템 기본 동작(이 경우 초과분은 호출부에서 자름)
- */
-class LimitedImagePicker : ActivityResultContract<Int, List<Uri>>() {
-    override fun createIntent(context: Context, input: Int): Intent {
-        val req = PickVisualMediaRequest(ActivityResultContracts.PickVisualMedia.ImageOnly)
-        val limit = runCatching { android.provider.MediaStore.getPickImagesMaxLimit() }
-            .getOrDefault(100)
-        val n = input.coerceIn(1, limit)
-        return if (n <= 1) {
-            ActivityResultContracts.PickVisualMedia().createIntent(context, req)
-        } else {
-            ActivityResultContracts.PickMultipleVisualMedia(n).createIntent(context, req)
-        }
-    }
-
-    override fun parseResult(resultCode: Int, intent: Intent?): List<Uri> {
-        if (resultCode != android.app.Activity.RESULT_OK || intent == null) return emptyList()
-        val out = LinkedHashSet<Uri>()
-        intent.clipData?.let { cd ->
-            for (i in 0 until cd.itemCount) cd.getItemAt(i).uri?.let { out.add(it) }
-        }
-        intent.data?.let { out.add(it) }
-        return out.toList()
     }
 }
