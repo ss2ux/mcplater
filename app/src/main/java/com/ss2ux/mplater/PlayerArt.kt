@@ -26,15 +26,20 @@ import androidx.palette.graphics.Palette
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.withContext
 
-/** 현재 곡의 내장 아트를 큰 해상도로 로드 (없으면 앨범 대표 아트) */
+/** 현재 곡의 내장 아트를 큰 해상도로 로드 (없으면 앨범 대표 아트). 추가 이미지 대표가 있으면 그걸 우선. */
 @Composable
 internal fun rememberCover(album: Album?, track: Track?): Bitmap? {
     val context = LocalContext.current
     val artVer = ArtRefresh.versionOf(album?.path)   // 앨범아트 갱신 시 다시 읽기
-    val bmp by produceState<Bitmap?>(null, track?.id, artVer) {
+    val extraVer = album?.path?.let { ExtraArtsStore.get(context).versionOf(it) } ?: 0
+    val bmp by produceState<Bitmap?>(null, track?.id, artVer, extraVer) {
         value = withContext(Dispatchers.IO) {
             var b: Bitmap? = null
-            if (track != null) {
+            // 추가 이미지 대표가 있으면 우선 (플레이어 큰 아트도 동일)
+            if (album != null) {
+                b = ExtraArtsStore.get(context).loadRepBitmap(album.path, 1000)
+            }
+            if (b == null && track != null) {
                 b = ArtDiskCache.thumb(context, track.id, track.uri, 1000)
             }
             if (b == null && album != null) b = loadArt(context, album)

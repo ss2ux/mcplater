@@ -227,7 +227,10 @@ fun AlbumGrid(
     val scope = rememberCoroutineScope()
     val fade = rememberFadeIn(fadeKey)
     val ctx = LocalContext.current
+    val extraStore = rememberExtraArtsStore()
     var menuPath by remember { mutableStateOf<String?>(null) }   // 길게 눌러 메뉴가 열린 앨범
+    var manageAlbum by remember { mutableStateOf<Album?>(null) }
+    var addForAlbum by remember { mutableStateOf<Album?>(null) }
     val firstIdx = remember(albums, showIndex) {
         if (showIndex) firstIndexByLabel(albums.map { it.name }) else LinkedHashMap<String, Int>()
     }
@@ -269,6 +272,20 @@ fun AlbumGrid(
                                 refreshAlbumArt(scope, ctx, album)
                             }
                         )
+                        DropdownMenuItem(
+                            text = { Text("이미지 추가") },
+                            onClick = {
+                                menuPath = null
+                                addForAlbum = album
+                            }
+                        )
+                        DropdownMenuItem(
+                            text = { Text("추가 이미지 관리") },
+                            onClick = {
+                                menuPath = null
+                                manageAlbum = album
+                            }
+                        )
                     }
                     Text(
                         album.name, fontWeight = FontWeight.Bold, fontSize = 14.sp,
@@ -282,6 +299,26 @@ fun AlbumGrid(
                 }
             }
         }
+    }
+
+    manageAlbum?.let { a ->
+        ExtraArtsManageDialog(
+            album = a,
+            store = extraStore,
+            onDismiss = { manageAlbum = null },
+            onRequestAdd = {
+                manageAlbum = null
+                addForAlbum = a
+            }
+        )
+    }
+    addForAlbum?.let { a ->
+        ExtraArtAddHandler(
+            album = a,
+            store = extraStore,
+            enabled = true,
+            onFinished = { addForAlbum = null }
+        )
     }
 }
 
@@ -398,8 +435,11 @@ fun AlbumDetail(
     val colors = LocalAppColors.current
     val ctx = LocalContext.current
     val scope = rememberCoroutineScope()
+    val extraStore = rememberExtraArtsStore()
     var artMenu by remember { mutableStateOf(false) }
     var showRjButton by remember { mutableStateOf(false) }
+    var manageAlbum by remember { mutableStateOf(false) }
+    var addForAlbum by remember { mutableStateOf(false) }
     // 다른 앨범으로 바뀌면 RJ 버튼 숨김
     LaunchedEffect(album.path) { showRjButton = false }
     val rjCode = remember(album.path, album.name) { extractRjCode(album) }
@@ -407,7 +447,7 @@ fun AlbumDetail(
         item {
             Column(modifier = Modifier.fillMaxWidth().padding(bottom = 8.dp)) {
                 Box(modifier = Modifier.fillMaxWidth(), contentAlignment = Alignment.Center) {
-                    // 1회 탭: RJ 있으면 복사 버튼 표시 / 길게 누르면 "앨범아트 갱신"
+                    // 1회 탭: RJ 있으면 복사 버튼 표시 / 길게 누르면 메뉴
                     Box(
                         modifier = Modifier
                             .fillMaxWidth(0.62f)
@@ -427,6 +467,20 @@ fun AlbumDetail(
                                 onClick = {
                                     artMenu = false
                                     refreshAlbumArt(scope, ctx, album)
+                                }
+                            )
+                            DropdownMenuItem(
+                                text = { Text("이미지 추가") },
+                                onClick = {
+                                    artMenu = false
+                                    addForAlbum = true
+                                }
+                            )
+                            DropdownMenuItem(
+                                text = { Text("추가 이미지 관리") },
+                                onClick = {
+                                    artMenu = false
+                                    manageAlbum = true
                                 }
                             )
                         }
@@ -533,6 +587,26 @@ fun AlbumDetail(
                 Text(formatTime(t.durationMs), color = colors.textSecondary, fontSize = 12.sp)
             }
         }
+    }
+
+    if (manageAlbum) {
+        ExtraArtsManageDialog(
+            album = album,
+            store = extraStore,
+            onDismiss = { manageAlbum = false },
+            onRequestAdd = {
+                manageAlbum = false
+                addForAlbum = true
+            }
+        )
+    }
+    if (addForAlbum) {
+        ExtraArtAddHandler(
+            album = album,
+            store = extraStore,
+            enabled = true,
+            onFinished = { addForAlbum = false }
+        )
     }
 }
 
@@ -714,11 +788,10 @@ fun AlbumArt(album: Album, modifier: Modifier = Modifier) {
     val colors = LocalAppColors.current
     // 앨범이 바뀌면(예: 대표 앨범을 다른 것으로 고름) 이전 이미지를 버리고 새 앨범의 이미지를 다시 읽음
     val artVer = ArtRefresh.versionOf(album.path)   // "앨범아트 갱신"을 누르면 올라감
-    var bmp by remember(album.path, artVer) { mutableStateOf<Bitmap?>(ArtCache.get(album.path)) }
-    LaunchedEffect(album.path, artVer) {
-        if (bmp == null) {
-            bmp = withContext(Dispatchers.IO) { loadArt(context, album) }
-        }
+    val extraVer = ExtraArtsStore.get(context).versionOf(album.path)
+    var bmp by remember(album.path, artVer, extraVer) { mutableStateOf<Bitmap?>(null) }
+    LaunchedEffect(album.path, artVer, extraVer) {
+        bmp = withContext(Dispatchers.IO) { loadArt(context, album) }
     }
     Box(
         modifier = modifier.clip(RoundedCornerShape(16.dp)).background(colors.placeholder),

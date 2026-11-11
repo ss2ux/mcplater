@@ -102,6 +102,7 @@ import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.produceState
 import androidx.compose.runtime.remember
@@ -244,14 +245,71 @@ fun PlayerScreen(
 
     // ---- 앨범아트 + 대표색 그라데이션 ----
     val cover = rememberCover(album, track)
-    val themeBase by produceState<Color?>(null, cover) {
-        value = cover?.let { extractThemeColor(it) }
+    val extraStore = rememberExtraArtsStore()
+    val extraVer = album?.path?.let { extraStore.versionOf(it) } ?: 0
+    // 추가 이미지가 있으면 그 목록으로 사이클, 없으면 단일 cover
+    val cycleImages by produceState<List<Bitmap>>(emptyList(), album?.path, extraVer, track?.id) {
+        value = withContext(Dispatchers.IO) {
+            val path = album?.path ?: return@withContext emptyList()
+            val count = extraStore.count(path)
+            if (count <= 0) emptyList()
+            else (0 until count).mapNotNull { extraStore.loadBitmap(path, it, 1000) }
+        }
+    }
+    var imageIndex by remember(album?.path) { mutableIntStateOf(0) }
+    // 대표 인덱스로 시작
+    LaunchedEffect(album?.path, extraVer, cycleImages.size) {
+        if (album != null && cycleImages.isNotEmpty()) {
+            val rep = extraStore.repIndex(album.path)
+            imageIndex = if (rep in cycleImages.indices) rep else 0
+        } else {
+            imageIndex = 0
+        }
+    }
+    val displayCover: Bitmap? = if (cycleImages.isNotEmpty()) {
+        cycleImages.getOrNull(imageIndex.coerceIn(0, cycleImages.lastIndex))
+    } else cover
+
+    // 슬라이드쇼
+    var showSlideControls by remember { mutableStateOf(false) }
+    var slidePlaying by remember { mutableStateOf(false) }
+    LaunchedEffect(slidePlaying, imageIndex, cycleImages.size) {
+        if (!slidePlaying || cycleImages.size <= 1) return@LaunchedEffect
+        while (slidePlaying) {
+            delay(3000)
+            if (slidePlaying && cycleImages.isNotEmpty()) {
+                imageIndex = (imageIndex + 1) % cycleImages.size
+            }
+        }
+    }
+    // 컨트롤 오버레이 자동 숨김
+    LaunchedEffect(showSlideControls) {
+        if (showSlideControls) {
+            delay(4000)
+            if (!slidePlaying) showSlideControls = false
+        }
+    }
+
+    val themeBase by produceState<Color?>(null, displayCover) {
+        value = displayCover?.let { extractThemeColor(it) }
     }
     val topColor by animateColorAsState(
         targetValue = themeBase ?: Color(0xFF1F1F1F),
         animationSpec = tween(700),
         label = "playerBg"
     )
+
+    fun onArtTap() {
+        if (cycleImages.size > 1) {
+            imageIndex = (imageIndex + 1) % cycleImages.size
+            showSlideControls = true
+        } else if (cycleImages.size == 1) {
+            showSlideControls = true
+        } else {
+            // 추가 이미지 없으면 기존처럼 전체 자막
+            if (cues.isNotEmpty()) fullLyrics = true
+        }
+    }
 
     // ---- 버튼 동작 ----
     val onPlayPause: () -> Unit = {
@@ -314,10 +372,23 @@ fun PlayerScreen(
             if (landscape) {
                 // ---- 가로: 왼쪽 큰 앨범아트 / 오른쪽 자막 + 컨트롤 ----
                 Row(modifier = Modifier.fillMaxSize().padding(horizontal = 16.dp, vertical = 8.dp)) {
-                    BigArt(
-                        cover, track?.title,
-                        Modifier.fillMaxHeight().aspectRatio(1f).then(dismissModifier)
-                    )
+                    Box(modifier = Modifier.fillMaxHeight().aspectRatio(1f).then(dismissModifier)) {
+                        BigArt(
+                            displayCover, track?.title,
+                            Modifier
+                                .fillMaxSize()
+                                .clickable { onArtTap() }
+                        )
+                        if (showSlideControls && cycleImages.isNotEmpty()) {
+                            SlideShowOverlay(
+                                playing = slidePlaying,
+                                index = imageIndex,
+                                total = cycleImages.size,
+                                onToggle = { slidePlaying = !slidePlaying; showSlideControls = true },
+                                modifier = Modifier.align(Alignment.Center)
+                            )
+                        }
+                    }
                     Column(
                         modifier = Modifier.weight(1f).fillMaxHeight().padding(start = 16.dp)
                     ) {
@@ -419,13 +490,27 @@ fun PlayerScreen(
                                 modifier = Modifier.fillMaxSize(),
                                 horizontalAlignment = Alignment.CenterHorizontally
                             ) {
-                                BigArt(
-                                    cover, track?.title,
-                                    Modifier
+                                Box(
+                                    modifier = Modifier
                                         .fillMaxWidth(0.96f)
                                         .aspectRatio(1f)
-                                        .clickable(enabled = cues.isNotEmpty()) { fullLyrics = true }
-                                )
+                                ) {
+                                    BigArt(
+                                        displayCover, track?.title,
+                                        Modifier
+                                            .fillMaxSize()
+                                            .clickable { onArtTap() }
+                                    )
+                                    if (showSlideControls && cycleImages.isNotEmpty()) {
+                                        SlideShowOverlay(
+                                            playing = slidePlaying,
+                                            index = imageIndex,
+                                            total = cycleImages.size,
+                                            onToggle = { slidePlaying = !slidePlaying; showSlideControls = true },
+                                            modifier = Modifier.align(Alignment.Center)
+                                        )
+                                    }
+                                }
                                 Text(
                                     title, fontSize = 20.sp, fontWeight = FontWeight.Bold,
                                     color = PWhite, maxLines = 1, softWrap = false,
@@ -480,6 +565,37 @@ fun PlayerScreen(
                 showTrackList = false
             },
             onDismiss = { showTrackList = false }
+        )
+    }
+}
+
+/** 앨범아트 위 슬라이드쇼 재생/일시정지 오버레이 */
+@Composable
+private fun SlideShowOverlay(
+    playing: Boolean,
+    index: Int,
+    total: Int,
+    onToggle: () -> Unit,
+    modifier: Modifier = Modifier
+) {
+    Column(
+        modifier = modifier
+            .background(Color(0x66000000), RoundedCornerShape(20.dp))
+            .padding(horizontal = 20.dp, vertical = 12.dp),
+        horizontalAlignment = Alignment.CenterHorizontally
+    ) {
+        IconButton(onClick = onToggle) {
+            Icon(
+                if (playing) Icons.Filled.Pause else Icons.Filled.PlayArrow,
+                contentDescription = if (playing) "슬라이드 멈춤" else "슬라이드 재생",
+                tint = Color.White,
+                modifier = Modifier.size(40.dp)
+            )
+        }
+        Text(
+            "${index + 1} / $total",
+            color = Color.White,
+            fontSize = 13.sp
         )
     }
 }

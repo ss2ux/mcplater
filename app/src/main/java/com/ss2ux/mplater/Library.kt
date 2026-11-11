@@ -68,6 +68,11 @@ object ArtRefresh {
         }
         versions[album.path] = (versions[album.path] ?: 0) + 1
     }
+
+    /** 캐시 파일은 그대로 두고 화면만 다시 그리게 할 때 (추가 이미지 대표 변경 등) */
+    fun forceBump(path: String) {
+        versions[path] = (versions[path] ?: 0) + 1
+    }
 }
 
 private class Row(
@@ -251,6 +256,14 @@ fun sortArtists(groups: List<ArtistGroup>, sort: ArtistSort): List<ArtistGroup> 
 
 fun loadArt(context: Context, album: Album): Bitmap? {
     ArtCache.get(album.path)?.let { return it }
+    // 사용자가 지정한 대표 추가 이미지가 있으면 우선
+    try {
+        val extra = ExtraArtsStore.get(context).loadRepBitmap(album.path, 400)
+        if (extra != null) {
+            ArtCache.put(album.path, extra)
+            return extra
+        }
+    } catch (_: Exception) { }
     for (t in album.tracks.take(3)) {
         try {
             val bmp = ArtDiskCache.thumb(context, t.id, t.uri, 400)
