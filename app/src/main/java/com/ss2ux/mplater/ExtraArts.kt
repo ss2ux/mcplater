@@ -207,7 +207,7 @@ class ExtraArtsStore private constructor(private val ctx: Context) {
     }
 
     companion object {
-        const val MAX = 5
+        const val MAX = 10
         const val TARGET = 1500
 
         @Volatile
@@ -245,20 +245,21 @@ fun loadBitmapFromUri(ctx: Context, uri: Uri, maxSide: Int = 4096): Bitmap? {
 }
 
 /**
- * 전체 이미지를 보여 주고, 사용자가 정사각(1500×1500) 구역을 직접 고르는 크롭 UI.
- * Canvas로 직접 그려서 표시 좌표와 크롭 좌표가 항상 일치한다.
- * - 시작: 이미지 전체가 보이도록 contain
- * - 핀치/드래그로 확대·이동
- * - 확인 시 뷰 전체가 가리키는 소스 영역을 잘라 1500×1500 저장
+ * 정사각(1500×1500) 구역 선택 크롭 UI.
+ * - 세로로 긴 이미지(height > width): 세로가 프레임에 꽉 차게 고정, 위·아래만 이동
+ * - 그 외: 전체 보이기(contain) 시작 후 핀치 확대 + 자유 이동
  */
 @Composable
 fun ImageCropDialog(
     source: Bitmap,
     onConfirm: (Bitmap) -> Unit,
-    onDismiss: () -> Unit
+    onDismiss: () -> Unit,
+    /** 여러 장 연속 크롭 시 "2/5" 같은 안내 */
+    progressLabel: String? = null
 ) {
     val target = ExtraArtsStore.TARGET
-    // userScale 1f = contain(전체 보임). 1 이상만 허용(축소로 빈 공간 생기는 것 방지)
+    val isPortrait = source.height > source.width
+
     var userScale by remember { mutableFloatStateOf(1f) }
     var offsetX by remember { mutableFloatStateOf(0f) }
     var offsetY by remember { mutableFloatStateOf(0f) }
@@ -277,13 +278,17 @@ fun ImageCropDialog(
                 .padding(16.dp)
         ) {
             Text(
-                "자를 구역 선택",
+                if (progressLabel != null) "자를 구역 선택 ($progressLabel)" else "자를 구역 선택",
                 fontSize = 18.sp,
                 color = Color.White,
                 modifier = Modifier.padding(bottom = 4.dp)
             )
             Text(
-                "핀치로 확대·축소, 드래그로 위치를 맞춘 뒤 확인하세요.\n화면 안 전체가 ${target}×${target}으로 저장됩니다.",
+                if (isPortrait) {
+                    "세로 이미지는 가로가 앨범에 맞게 고정됩니다.\n위·아래로만 움직여 구간을 고르세요.\n화면 안이 ${target}×${target}으로 저장됩니다."
+                } else {
+                    "핀치로 확대·축소, 드래그로 위치를 맞춘 뒤 확인하세요.\n화면 안 전체가 ${target}×${target}으로 저장됩니다."
+                },
                 fontSize = 13.sp,
                 color = Color(0xFFAAAAAA),
                 modifier = Modifier.padding(bottom = 12.dp)
@@ -300,27 +305,41 @@ fun ImageCropDialog(
                 androidx.compose.foundation.Canvas(
                     modifier = Modifier
                         .fillMaxSize()
-                        .pointerInput(Unit) {
+                        .pointerInput(isPortrait, source.width, source.height) {
                             detectTransformGestures { _, pan, zoom, _ ->
-                                userScale = (userScale * zoom).coerceIn(1f, 10f)
-                                offsetX += pan.x
-                                offsetY += pan.y
+                                if (isPortrait) {
+                                    // 가로 고정·확대 없음, 위아래만. 범위는 뷰 크기 기준으로 대략 제한
+                                    val vp = size.minDimension
+                                    if (vp > 0f) {
+                                        val scaledH = source.height * (vp / source.width)
+                                        val minTop = vp - scaledH
+                                        offsetY = (offsetY + pan.y).coerceIn(minTop, 0f)
+                                    } else {
+                                        offsetY += pan.y
+                                    }
+                                    offsetX = 0f
+                                    userScale = 1f
+                                } else {
+                                    userScale = (userScale * zoom).coerceIn(1f, 10f)
+                                    offsetX += pan.x
+                                    offsetY += pan.y
+                                }
                             }
                         }
                 ) {
                     val vp = size.minDimension
                     if (vp > 0f) {
-                        // side effect 없이 그리기용 로컬 계산
-                        if (viewPx != vp) {
-                            // viewPx 갱신은 아래 LaunchedEffect 대신 여기서는 읽기만
-                        }
-                        val baseScale = min(vp / source.width, vp / source.height)
-                        val displayScale = baseScale * userScale
+                        val (displayScale, left, top) = cropDisplayParams(
+                            srcW = source.width,
+                            srcH = source.height,
+                            viewPx = vp,
+                            userScale = userScale,
+                            offsetX = offsetX,
+                            offsetY = offsetY,
+                            portraitLock = isPortrait
+                        )
                         val scaledW = source.width * displayScale
                         val scaledH = source.height * displayScale
-                        val left = (vp - scaledW) / 2f + offsetX
-                        val top = (vp - scaledH) / 2f + offsetY
-
                         drawImage(
                             image = imageBitmap,
                             dstOffset = androidx.compose.ui.unit.IntOffset(left.toInt(), top.toInt()),
@@ -332,14 +351,12 @@ fun ImageCropDialog(
                     }
                 }
 
-                // viewPx 를 레이아웃에서 갱신
                 BoxWithConstraints(modifier = Modifier.fillMaxSize()) {
                     val density = LocalDensity.current
                     val px = with(density) { maxWidth.toPx() }
                     LaunchedEffect(px) { viewPx = px }
                 }
 
-                // 모서리 가이드
                 val corner = Modifier.size(28.dp).border(3.dp, Color.White)
                 Box(modifier = Modifier.align(Alignment.TopStart).then(corner))
                 Box(modifier = Modifier.align(Alignment.TopEnd).then(corner))
@@ -363,7 +380,8 @@ fun ImageCropDialog(
                             userScale = userScale,
                             offsetX = offsetX,
                             offsetY = offsetY,
-                            target = target
+                            target = target,
+                            portraitLock = isPortrait
                         )
                     } catch (_: Exception) {
                         centerCropSquare(source, target)
@@ -378,26 +396,61 @@ fun ImageCropDialog(
 }
 
 /**
- * 뷰 변환 → 소스 좌표 역변환 후 정사각 크롭 → target 스케일.
- * Canvas 그릴 때와 동일한 수식 사용.
+ * 표시용 스케일/위치.
+ * portraitLock: 가로가 뷰에 딱 맞게(scale = view/width). 세로는 넘치고 위·아래 이동만.
+ *             offsetY 는 [view-scaledH, 0] 범위로 클램프해 빈 칸이 안 보이게 함.
  */
+private fun cropDisplayParams(
+    srcW: Int,
+    srcH: Int,
+    viewPx: Float,
+    userScale: Float,
+    offsetX: Float,
+    offsetY: Float,
+    portraitLock: Boolean
+): Triple<Float, Float, Float> {
+    val displayScale: Float
+    val left: Float
+    val top: Float
+    if (portraitLock) {
+        // 가로 꽉 참 → 세로는 프레임보다 김 → 위아래 패닝
+        displayScale = viewPx / srcW
+        val scaledH = srcH * displayScale
+        left = 0f
+        val minTop = viewPx - scaledH   // 보통 음수
+        top = offsetY.coerceIn(minTop, 0f)
+    } else {
+        val baseScale = min(viewPx / srcW, viewPx / srcH)
+        displayScale = baseScale * userScale.coerceAtLeast(1f)
+        val scaledW = srcW * displayScale
+        val scaledH = srcH * displayScale
+        left = (viewPx - scaledW) / 2f + offsetX
+        top = (viewPx - scaledH) / 2f + offsetY
+    }
+    return Triple(displayScale, left, top)
+}
+
+/** 뷰 변환 → 소스 좌표 역변환 후 정사각 크롭 → target 스케일 */
 private fun cropFromView(
     src: Bitmap,
     viewPx: Float,
     userScale: Float,
     offsetX: Float,
     offsetY: Float,
-    target: Int
+    target: Int,
+    portraitLock: Boolean
 ): Bitmap {
     if (viewPx <= 0f) return centerCropSquare(src, target)
 
-    val baseScale = min(viewPx / src.width, viewPx / src.height)
-    val displayScale = baseScale * userScale.coerceAtLeast(1f)
-
-    val scaledW = src.width * displayScale
-    val scaledH = src.height * displayScale
-    val imgLeft = (viewPx - scaledW) / 2f + offsetX
-    val imgTop = (viewPx - scaledH) / 2f + offsetY
+    val (displayScale, imgLeft, imgTop) = cropDisplayParams(
+        srcW = src.width,
+        srcH = src.height,
+        viewPx = viewPx,
+        userScale = userScale,
+        offsetX = offsetX,
+        offsetY = offsetY,
+        portraitLock = portraitLock
+    )
 
     var srcX = (0f - imgLeft) / displayScale
     var srcY = (0f - imgTop) / displayScale
@@ -555,8 +608,8 @@ fun ExtraArtsManageDialog(
 }
 
 /**
- * 이미지 추가 플로우를 감싸는 헬퍼.
- * 메뉴에서 "이미지 추가"를 눌렀을 때 호출.
+ * 이미지 추가 플로우 (여러 장 한 번에 선택 가능).
+ * 남은 슬롯만큼만 받아 두고, 크롭이 필요한 것은 순서대로 ImageCropDialog 표시.
  */
 @Composable
 fun ExtraArtAddHandler(
@@ -567,34 +620,58 @@ fun ExtraArtAddHandler(
 ) {
     val ctx = LocalContext.current
     val scope = rememberCoroutineScope()
-    var pendingCrop by remember { mutableStateOf<Bitmap?>(null) }
+    // 아직 처리하지 않은 비트맵 큐
+    var queue by remember { mutableStateOf<List<Bitmap>>(emptyList()) }
+    var queueTotal by remember { mutableIntStateOf(0) }
+    var savedCount by remember { mutableIntStateOf(0) }
 
     val picker = rememberLauncherForActivityResult(
-        contract = ActivityResultContracts.GetContent()
-    ) { uri: Uri? ->
-        if (uri == null) {
+        contract = ActivityResultContracts.GetMultipleContents()
+    ) { uris: List<Uri> ->
+        if (uris.isEmpty()) {
             onFinished()
             return@rememberLauncherForActivityResult
         }
         scope.launch {
-            val bmp = withContext(Dispatchers.IO) { loadBitmapFromUri(ctx, uri, 4096) }
-            if (bmp == null) {
-                Toast.makeText(ctx, "이미지를 읽을 수 없습니다", Toast.LENGTH_SHORT).show()
+            val remain = ExtraArtsStore.MAX - store.count(album.path)
+            if (remain <= 0) {
+                Toast.makeText(ctx, "최대 ${ExtraArtsStore.MAX}장까지 추가할 수 있습니다", Toast.LENGTH_SHORT).show()
                 onFinished()
                 return@launch
             }
-            // 이미 정사각이고 1500 이하면 바로 저장, 아니면 크롭 UI
-            if (bmp.width == bmp.height && bmp.width <= ExtraArtsStore.TARGET) {
-                val ok = withContext(Dispatchers.IO) { store.add(album.path, bmp) }
-                bmp.recycle()
-                if (ok != null) {
-                    Toast.makeText(ctx, "이미지를 추가했어요", Toast.LENGTH_SHORT).show()
+            val take = uris.take(remain)
+            if (uris.size > remain) {
+                Toast.makeText(
+                    ctx,
+                    "최대 ${ExtraArtsStore.MAX}장까지라 ${take.size}장만 가져옵니다",
+                    Toast.LENGTH_SHORT
+                ).show()
+            }
+
+            val needCrop = mutableListOf<Bitmap>()
+            var direct = 0
+            for (uri in take) {
+                val bmp = withContext(Dispatchers.IO) { loadBitmapFromUri(ctx, uri, 4096) }
+                if (bmp == null) continue
+                if (bmp.width == bmp.height && bmp.width <= ExtraArtsStore.TARGET) {
+                    val ok = withContext(Dispatchers.IO) { store.add(album.path, bmp) }
+                    bmp.recycle()
+                    if (ok != null) direct++
                 } else {
-                    Toast.makeText(ctx, "최대 ${ExtraArtsStore.MAX}장까지 추가할 수 있습니다", Toast.LENGTH_SHORT).show()
+                    needCrop.add(bmp)
+                }
+            }
+            savedCount = direct
+            if (needCrop.isEmpty()) {
+                if (direct > 0) {
+                    Toast.makeText(ctx, "${direct}장을 추가했어요", Toast.LENGTH_SHORT).show()
+                } else {
+                    Toast.makeText(ctx, "추가할 이미지를 읽지 못했습니다", Toast.LENGTH_SHORT).show()
                 }
                 onFinished()
             } else {
-                pendingCrop = bmp
+                queueTotal = needCrop.size
+                queue = needCrop
             }
         }
     }
@@ -610,26 +687,38 @@ fun ExtraArtAddHandler(
         }
     }
 
-    pendingCrop?.let { src ->
+    val current = queue.firstOrNull()
+    if (current != null) {
+        val idx = queueTotal - queue.size + 1
         ImageCropDialog(
-            source = src,
+            source = current,
+            progressLabel = if (queueTotal > 1) "$idx / $queueTotal" else null,
             onConfirm = { cropped ->
                 scope.launch {
                     val ok = withContext(Dispatchers.IO) { store.add(album.path, cropped) }
-                    src.recycle()
-                    if (cropped !== src) cropped.recycle()
-                    pendingCrop = null
-                    if (ok != null) {
-                        Toast.makeText(ctx, "이미지를 추가했어요", Toast.LENGTH_SHORT).show()
+                    current.recycle()
+                    if (cropped !== current) cropped.recycle()
+                    if (ok != null) savedCount++
+                    val rest = queue.drop(1)
+                    if (rest.isEmpty()) {
+                        queue = emptyList()
+                        Toast.makeText(ctx, "${savedCount}장을 추가했어요", Toast.LENGTH_SHORT).show()
+                        onFinished()
                     } else {
-                        Toast.makeText(ctx, "저장에 실패했습니다", Toast.LENGTH_SHORT).show()
+                        queue = rest
                     }
-                    onFinished()
                 }
             },
             onDismiss = {
-                src.recycle()
-                pendingCrop = null
+                // 현재 것만 건너뛰고 다음으로, 남은 것도 취소하려면 큐 비우기
+                current.recycle()
+                val rest = queue.drop(1)
+                // 나머지 비트맵 정리
+                rest.forEach { it.recycle() }
+                queue = emptyList()
+                if (savedCount > 0) {
+                    Toast.makeText(ctx, "${savedCount}장을 추가했어요", Toast.LENGTH_SHORT).show()
+                }
                 onFinished()
             }
         )
