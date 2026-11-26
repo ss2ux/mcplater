@@ -41,7 +41,12 @@ object PrefKeys {
     const val BT_RESUME_ON_CONNECT = "btResumeOnConnect"   // 연결 시 이어서 재생 (기본 false)
     const val SLEEP_MINUTES = "sleepMinutes"               // 0=끔, 10~60
     const val ART_SLIDE_SEC = "artSlideSec"                // 앨범아트 자동 넘김 간격(초). 3,5,7,9,11 (기본 5)
+    /** 장르(앨범 아티스트) 탭에서 "A / B" 를 각각 표시 (기본 true). 끄면 맨 앞 이름만 */
+    const val SPLIT_ALBUM_ARTISTS = "splitAlbumArtists"
 }
+
+fun prefsSplitAlbumArtists(prefs: SharedPreferences): Boolean =
+    prefs.getBoolean(PrefKeys.SPLIT_ALBUM_ARTISTS, true)
 
 fun prefsBtPauseOnChange(prefs: SharedPreferences): Boolean =
     prefs.getBoolean(PrefKeys.BT_PAUSE_ON_CHANGE, true)
@@ -70,6 +75,8 @@ fun SettingsScreen(
     sleepMinutes: Int,
     onSleepMinutes: (Int) -> Unit,
     sleepRemainingMs: Long,
+    splitAlbumArtists: Boolean,
+    onSplitAlbumArtists: (Boolean) -> Unit,
     onClose: () -> Unit,
     modifier: Modifier = Modifier
 ) {
@@ -140,6 +147,25 @@ fun SettingsScreen(
             // ---- 탭 ----
             SectionTitle("탭")
             SettingsRow(label = "탭 순서 변경", onClick = onOpenTabOrder)
+
+            HorizontalDivider(modifier = Modifier.padding(vertical = 12.dp), color = colors.textSecondary.copy(alpha = 0.3f))
+
+            // ---- 장르(앨범 아티스트) ----
+            SectionTitle("장르 · 앨범 아티스트")
+            SettingsSwitch(
+                label = "여러 앨범 아티스트를 각각 표시",
+                checked = splitAlbumArtists,
+                onChecked = { v ->
+                    prefs.edit().putBoolean(PrefKeys.SPLIT_ALBUM_ARTISTS, v).apply()
+                    onSplitAlbumArtists(v)
+                }
+            )
+            Text(
+                "켜면 태그의 「A · B」(중점으로 구분)를 장르 목록에서 A와 B에 각각 넣습니다. 끄면 맨 앞 이름만 씁니다. 이름 안의 / 는 나누지 않습니다.",
+                fontSize = 12.sp,
+                color = colors.textSecondary,
+                modifier = Modifier.padding(start = 12.dp, top = 0.dp, end = 12.dp, bottom = 8.dp)
+            )
 
             HorizontalDivider(modifier = Modifier.padding(vertical = 12.dp), color = colors.textSecondary.copy(alpha = 0.3f))
 

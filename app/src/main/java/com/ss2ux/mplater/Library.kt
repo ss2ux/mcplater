@@ -221,13 +221,38 @@ fun sortAlbums(albums: List<Album>, sort: AlbumSort): List<Album> = when (sort) 
 }
 
 /**
- * byAlbumArtist = false: 곡 아티스트 기준 (한 앨범이 여러 아티스트 아래에 나올 수 있음)
- * byAlbumArtist = true : 앨범 아티스트 태그 기준 (앨범은 한 곳에만 나옴)
+ * 태그 에디터와 같은 구분자 " · "(중점)로만 여러 이름을 나눈다.
+ * 이름에 '/' 가 들어 있어도 한 이름으로 취급한다.
  */
-fun groupArtists(albums: List<Album>, byAlbumArtist: Boolean): List<ArtistGroup> {
+fun splitNameList(s: String): List<String> {
+    if (s.isBlank()) return emptyList()
+    if (!s.contains('·')) return listOf(s.trim()).filter { it.isNotEmpty() }
+    return s.split(Regex("\\s*·\\s*"))
+        .map { it.trim() }
+        .filter { it.isNotEmpty() }
+}
+
+/**
+ * byAlbumArtist = false: 곡 아티스트 기준 (한 앨범이 여러 아티스트 아래에 나올 수 있음)
+ * byAlbumArtist = true : 앨범 아티스트(장르 탭) 기준
+ * splitAlbumArtists = true 면 "A · B" 를 A·B 각각에 앨범을 넣고,
+ * false 면 가장 앞 이름 하나만 쓴다.
+ */
+fun groupArtists(
+    albums: List<Album>,
+    byAlbumArtist: Boolean,
+    splitAlbumArtists: Boolean = true
+): List<ArtistGroup> {
     val map = LinkedHashMap<String, MutableList<Album>>()
     for (a in albums) {
-        val keys = if (byAlbumArtist) listOf(a.albumArtist) else a.artists
+        val keys = if (byAlbumArtist) {
+            val parts = splitNameList(a.albumArtist)
+            when {
+                parts.isEmpty() -> listOf(a.artist.ifBlank { "알 수 없음" })
+                splitAlbumArtists -> parts
+                else -> listOf(parts.first())
+            }
+        } else a.artists
         for (k in keys) map.getOrPut(k) { mutableListOf() }.add(a)
     }
     return map.map { (name, list) ->

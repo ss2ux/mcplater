@@ -160,6 +160,10 @@ fun AppScreen(
     var albumArtistSortIdx by remember {
         mutableStateOf(prefs.getInt("albumArtistSort", 1).coerceIn(0, ArtistSort.values().size - 1))
     }
+    // 장르 탭: 앨범 아티스트 "A / B" 를 각각 표시 (기본 켜짐)
+    var splitAlbumArtists by remember {
+        mutableStateOf(prefsSplitAlbumArtists(prefs))
+    }
 
     // ---- 재생 상태 ----
     var controller by remember { mutableStateOf<MediaController?>(null) }
@@ -490,8 +494,11 @@ fun AppScreen(
     val artistGroups = remember(albums, artistSortIdx) {
         sortArtists(groupArtists(albums, false), ArtistSort.values()[artistSortIdx])
     }
-    val albumArtistGroups = remember(albums, albumArtistSortIdx) {
-        sortArtists(groupArtists(albums, true), ArtistSort.values()[albumArtistSortIdx])
+    val albumArtistGroups = remember(albums, albumArtistSortIdx, splitAlbumArtists) {
+        sortArtists(
+            groupArtists(albums, byAlbumArtist = true, splitAlbumArtists = splitAlbumArtists),
+            ArtistSort.values()[albumArtistSortIdx]
+        )
     }
 
     // 선택한 폴더에서 목록에 없는 새 음악 파일을 찾아 안드로이드에 스캔을 요청하고 목록을 다시 읽음
@@ -963,6 +970,8 @@ fun AppScreen(
                         }
                     },
                     sleepRemainingMs = sleepRemainingMs,
+                    splitAlbumArtists = splitAlbumArtists,
+                    onSplitAlbumArtists = { splitAlbumArtists = it },
                     onClose = { showSettings = false },
                     modifier = Modifier.padding(horizontal = 16.dp)
                 )
