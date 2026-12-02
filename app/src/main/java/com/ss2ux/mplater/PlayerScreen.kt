@@ -497,8 +497,8 @@ fun PlayerScreen(
                                 ) {
                                     Text(
                                         when {
-                                            stampMode -> "재생 중 줄을 누르면 그 시각이 타임스탬프로 저장돼요"
-                                            onEditCue != null -> "길게 누르면 글 수정 · 우측 상단에서 시간 찍기"
+                                            stampMode -> "탭=시간 찍기 · 찍힌 줄 길게=시간 삭제"
+                                            onEditCue != null -> "길게 누르면 글 수정(시간 있는 줄은 시간 삭제) · 우측에서 시간 찍기"
                                             else -> ""
                                         },
                                         fontSize = 11.sp,
@@ -515,6 +515,9 @@ fun PlayerScreen(
                                     stampMode = stampMode,
                                     onStamp = if (onStampCue != null) {
                                         { i -> onStampCue(i, scrubMs ?: positionMs) }
+                                    } else null,
+                                    onClearStamp = if (onStampCue != null) {
+                                        { i -> onStampCue(i, -1L) }
                                     } else null
                                 )
                             }

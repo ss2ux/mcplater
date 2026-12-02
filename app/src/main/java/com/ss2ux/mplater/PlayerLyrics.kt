@@ -185,7 +185,9 @@ fun LyricsList(
     modifier: Modifier = Modifier,
     onEdit: ((Int, String) -> Unit)? = null,
     stampMode: Boolean = false,
-    onStamp: ((Int) -> Unit)? = null
+    onStamp: ((Int) -> Unit)? = null,
+    /** 타임스탬프 삭제 (줄 인덱스) */
+    onClearStamp: ((Int) -> Unit)? = null
 ) {
     val haptic = LocalHapticFeedback.current
     val timed = remember(cues) { cuesAreTimed(cues) }
@@ -258,13 +260,16 @@ fun LyricsList(
                                 onSeek(cue.startMs)
                             }
                         },
-                        onLongClick = if (onEdit != null) {
-                            {
-                                lastUserTouch[0] = SystemClock.elapsedRealtime()
-                                haptic.performHapticFeedback(HapticFeedbackType.LongPress)
-                                editIdx = i
+                        onLongClick = {
+                            lastUserTouch[0] = SystemClock.elapsedRealtime()
+                            haptic.performHapticFeedback(HapticFeedbackType.LongPress)
+                            when {
+                                // 시간이 찍힌 줄: 길게 누르면 타임스탬프 삭제
+                                cue.hasTime && onClearStamp != null -> onClearStamp(i)
+                                // 시간 없는 줄 / 삭제 콜백 없음: 기존처럼 글 수정
+                                onEdit != null -> editIdx = i
                             }
-                        } else null
+                        }
                     )
                     .padding(vertical = 10.dp, horizontal = 4.dp)
             )
