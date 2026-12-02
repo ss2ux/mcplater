@@ -486,13 +486,23 @@ fun saveCueTimestamp(
         val kind = subtitleKind(name, normalized) ?: "text"
         val cues = sub.cues.toMutableList()
         val old = cues[cueIndex]
-        val t = timeMs.coerceAtLeast(0L)
-        cues[cueIndex] = old.copy(startMs = t, endMs = t + 5000)
+        val clear = timeMs < 0L
+        if (clear) {
+            cues[cueIndex] = old.copy(startMs = -1L, endMs = -1L)
+        } else {
+            val t = timeMs.coerceAtLeast(0L)
+            cues[cueIndex] = old.copy(startMs = t, endMs = t + 5000)
+        }
 
-        // srt/vtt 는 해당 블록 시작 시간만 패치, 그 외(평문·lrc)는 줄 단위 LRC 재작성
-        val patched = when (kind) {
-            "srt" -> patchSrtVttTime(name.endsWith(".vtt"), normalized, old, t)
-                ?: rewriteAsLrcLines(normalized, cues)
+        // 삭제/평문·lrc 는 줄 단위 재작성. srt/vtt 에 시간만 넣을 때는 블록 패치
+        val patched = when {
+            clear -> rewriteAsLrcLines(normalized, cues)
+            kind == "srt" -> patchSrtVttTime(
+                name.endsWith(".vtt"),
+                normalized,
+                old,
+                timeMs.coerceAtLeast(0L)
+            ) ?: rewriteAsLrcLines(normalized, cues)
             else -> rewriteAsLrcLines(normalized, cues)
         }
         val out = if (crlf) patched.replace("\n", "\r\n") else patched
@@ -503,7 +513,7 @@ fun saveCueTimestamp(
         SaveEditResult(
             SubtitleResult(name, newCues, null, docId),
             null,
-            note ?: "시간 ${formatLrcTime(t)} 저장"
+            note ?: if (clear) "타임스탬프 삭제" else "시간 ${formatLrcTime(timeMs.coerceAtLeast(0L))} 저장"
         )
     } catch (e: SecurityException) {
         SaveEditResult(null, "저장 권한이 없어요. [폴더 선택]을 한 번 다시 해 주세요")
