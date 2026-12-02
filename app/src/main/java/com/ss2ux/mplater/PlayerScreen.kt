@@ -494,7 +494,7 @@ fun PlayerScreen(
                             ) {
                                 Box(
                                     modifier = Modifier
-                                        .fillMaxWidth(0.96f)
+                                        .fillMaxWidth()
                                         .aspectRatio(1f)
                                 ) {
                                     BigArt(
@@ -517,12 +517,11 @@ fun PlayerScreen(
                                     title, fontSize = 20.sp, fontWeight = FontWeight.Bold,
                                     color = PWhite, maxLines = 1, softWrap = false,
                                     textAlign = TextAlign.Center,
-                                    modifier = Modifier.fillMaxWidth().padding(top = 12.dp).basicMarquee(
+                                    modifier = Modifier.fillMaxWidth().padding(top = 10.dp).basicMarquee(
                                         iterations = Int.MAX_VALUE, delayMillis = 1500, velocity = 40.dp
                                     )
                                 )
-                                // 작가란은 없애고 같은 높이의 빈 공간만 둠
-                                Spacer(Modifier.height(12.dp))
+                                Spacer(Modifier.height(8.dp))
                                 MiniLyrics(
                                     cues, idx, active, subtitleStatus,
                                     Modifier.weight(1f).fillMaxWidth()

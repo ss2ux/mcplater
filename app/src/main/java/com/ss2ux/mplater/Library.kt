@@ -23,7 +23,7 @@ data class Album(
     val path: String,           // MediaStore RELATIVE_PATH (폴더 단위 = 앨범)
     val name: String,
     val artist: String,         // 가장 많은 곡의 아티스트 (앨범 목록 표기용)
-    val albumArtist: String,    // 앨범 아티스트 태그 (없으면 artist)
+    val albumArtist: String,    // 앨범 아티스트 태그 (없으면 "")
     val genre: String,          // 장르 태그 (없으면 "")
     val artists: List<String>,  // 이 앨범 곡들에 등장하는 모든 아티스트
     val year: Int,              // 발매 연도 (모르면 0)
@@ -185,7 +185,8 @@ fun queryAlbums(context: Context, folder: String): List<Album> {
         val sorted = rows.sortedWith(compareBy<Row>({ it.track.trackNo }, { it.track.title }))
         val tracks = sorted.map { it.track }
         val artist = mostCommon(tracks.map { it.artist }) ?: "알 수 없는 아티스트"
-        val albumArtist = mostCommon(rows.map { it.albumArtist }) ?: artist
+        // 앨범 아티스트는 태그에 있을 때만. 없으면 곡 아티스트로 채우지 않음 (앨범 아티스트 탭 혼동 방지)
+        val albumArtist = mostCommon(rows.map { it.albumArtist }) ?: ""
         val genre = mostCommon(rows.map { it.genre }) ?: ""
         val artists = tracks.map { it.artist }.filter { it.isNotBlank() }.distinct()
             .ifEmpty { listOf(artist) }
@@ -258,7 +259,8 @@ fun groupArtists(
         val keys = if (byAlbumArtist) {
             val parts = splitNameList(a.albumArtist)
             when {
-                parts.isEmpty() -> listOf(a.artist.ifBlank { "알 수 없음" })
+                // 앨범 아티스트 태그만 사용. 없으면 곡 아티스트로 대체하지 않음
+                parts.isEmpty() -> listOf("앨범 아티스트 없음")
                 splitAlbumArtists -> parts
                 else -> listOf(parts.first())
             }

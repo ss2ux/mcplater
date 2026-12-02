@@ -260,17 +260,7 @@ internal fun PortraitControls(
 ) {
     var dragging by remember { mutableStateOf<Float?>(null) }
     val max = durationMs.coerceAtLeast(1L).toFloat()
-    Column(modifier = Modifier.fillMaxWidth().padding(bottom = 16.dp)) {
-        // 재생 바 바로 위: 트랙리스트 / 좋아요 / 플레이리스트에 추가
-        Row(
-            modifier = Modifier.fillMaxWidth().padding(horizontal = 8.dp),
-            horizontalArrangement = Arrangement.SpaceBetween,
-            verticalAlignment = Alignment.CenterVertically
-        ) {
-            PlayerIcon(Icons.Filled.QueueMusic, "트랙리스트", onClick = onTrackList)
-            HeartIcon(liked, onClick = onLike)
-            PlayerIcon(Icons.Filled.Add, "플레이리스트에 추가", onClick = onAdd)
-        }
+    Column(modifier = Modifier.fillMaxWidth().padding(bottom = 8.dp)) {
         PlayerSlider(
             value = dragging ?: positionMs.toFloat(),
             max = max,
@@ -296,11 +286,22 @@ internal fun PortraitControls(
         ) {
             PlayerIcon(Icons.Filled.SkipPrevious, "이전", size = 36.dp, onClick = onPrev)
             SkipFiveButton(forward = false, onClick = onBack5)
-            PlayPauseButton(isPlaying, 68.dp, onPlayPause)
+            PlayPauseButton(isPlaying, 64.dp, onPlayPause)
             SkipFiveButton(forward = true, onClick = onForward5)
             PlayerIcon(Icons.Filled.SkipNext, "다음", size = 36.dp, onClick = onNext)
         }
-        VolumeBar(modifier = Modifier.padding(top = 4.dp, start = 12.dp, end = 12.dp))
+        // 예전 볼륨 바 자리: 재생목록 / 좋아요 / 플레이리스트 추가
+        Row(
+            modifier = Modifier
+                .fillMaxWidth()
+                .padding(top = 4.dp, start = 8.dp, end = 8.dp),
+            horizontalArrangement = Arrangement.SpaceBetween,
+            verticalAlignment = Alignment.CenterVertically
+        ) {
+            PlayerIcon(Icons.Filled.QueueMusic, "재생목록", onClick = onTrackList)
+            HeartIcon(liked, onClick = onLike)
+            PlayerIcon(Icons.Filled.Add, "플레이리스트에 추가", onClick = onAdd)
+        }
     }
 }
 

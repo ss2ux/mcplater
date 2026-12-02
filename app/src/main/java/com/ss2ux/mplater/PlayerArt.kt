@@ -7,7 +7,6 @@ import androidx.compose.foundation.Image
 import androidx.compose.foundation.background
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.fillMaxSize
-import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
@@ -16,6 +15,7 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.RectangleShape
 import androidx.compose.ui.graphics.asImageBitmap
 import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.platform.LocalContext
@@ -73,7 +73,8 @@ internal suspend fun extractThemeColor(bmp: Bitmap): Color? = withContext(Dispat
 @Composable
 fun BigArt(bmp: Bitmap?, description: String?, modifier: Modifier = Modifier) {
     Box(
-        modifier = modifier.clip(RoundedCornerShape(28.dp)).background(Color(0x33FFFFFF)),
+        // 완전한 사각형 (둥근 모서리 없음)
+        modifier = modifier.clip(RectangleShape).background(Color(0x33FFFFFF)),
         contentAlignment = Alignment.Center
     ) {
         Crossfade(
