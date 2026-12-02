@@ -156,11 +156,14 @@ fun PlayerScreen(
     onPlayAlbum: (Album, Int) -> Unit,
     onClose: () -> Unit,
     // 자막 한 줄 수정 저장 (줄 번호, 새 텍스트). null 이면 수정 기능 없음
-    onEditCue: ((Int, String) -> Unit)? = null
+    onEditCue: ((Int, String) -> Unit)? = null,
+    // 전체 자막에서 줄 탭으로 현재 재생 시각 타임스탬프 저장
+    onStampCue: ((Int, Long) -> Unit)? = null
 ) {
     val context = LocalContext.current
     val landscape = LocalConfiguration.current.orientation == Configuration.ORIENTATION_LANDSCAPE
     var fullLyrics by rememberSaveable { mutableStateOf(false) }
+    var stampMode by rememberSaveable { mutableStateOf(false) }
     var showTrackList by rememberSaveable { mutableStateOf(false) }
     var positionMs by remember { mutableStateOf(0L) }
     var durationMs by remember { mutableStateOf(track?.durationMs ?: 0L) }
@@ -442,10 +445,19 @@ fun PlayerScreen(
                     if (fullLyrics && cues.isNotEmpty()) {
                         Row(
                             modifier = Modifier.fillMaxWidth().padding(top = 4.dp),
-                            horizontalArrangement = Arrangement.End
+                            horizontalArrangement = Arrangement.SpaceBetween,
+                            verticalAlignment = Alignment.CenterVertically
                         ) {
-                            TextButton(onClick = { fullLyrics = false }) {
+                            TextButton(onClick = { fullLyrics = false; stampMode = false }) {
                                 Text("앨범아트 보기", color = PWhite)
+                            }
+                            if (onStampCue != null) {
+                                TextButton(onClick = { stampMode = !stampMode }) {
+                                    Text(
+                                        if (stampMode) "찍기 중 · 끄기" else "시간 찍기",
+                                        color = if (stampMode) Color(0xFF8ECAFF) else PWhite
+                                    )
+                                }
                             }
                         }
                     }
@@ -483,11 +495,28 @@ fun PlayerScreen(
                                     modifier = Modifier.fillMaxWidth().height(18.dp),
                                     contentAlignment = Alignment.Center
                                 ) {
-                                    if (onEditCue != null) {
-                                        Text("줄을 길게 누르면 수정할 수 있어요", fontSize = 11.sp, color = PDim)
-                                    }
+                                    Text(
+                                        when {
+                                            stampMode -> "재생 중 줄을 누르면 그 시각이 타임스탬프로 저장돼요"
+                                            onEditCue != null -> "길게 누르면 글 수정 · 우측 상단에서 시간 찍기"
+                                            else -> ""
+                                        },
+                                        fontSize = 11.sp,
+                                        color = PDim
+                                    )
                                 }
-                                LyricsList(cues, idx, active, onSeek, Modifier.weight(1f).fillMaxWidth(), onEditCue)
+                                LyricsList(
+                                    cues = cues,
+                                    idx = idx,
+                                    active = active,
+                                    onSeek = onSeek,
+                                    modifier = Modifier.weight(1f).fillMaxWidth(),
+                                    onEdit = onEditCue,
+                                    stampMode = stampMode,
+                                    onStamp = if (onStampCue != null) {
+                                        { i -> onStampCue(i, scrubMs ?: positionMs) }
+                                    } else null
+                                )
                             }
                         } else {
                             Column(
