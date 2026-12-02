@@ -8,8 +8,13 @@ import java.nio.charset.CharacterCodingException
 import java.nio.charset.Charset
 import java.nio.charset.CodingErrorAction
 
-/** srcIdx: 원본 파일에서 이 줄의 위치 (srt/vtt = 블록 번호, lrc = 줄 번호). 수정 후 저장할 때 사용 */
-data class Cue(val startMs: Long, val endMs: Long, val text: String, val srcIdx: Int = -1)
+/** startMs < 0 이면 시간 없음(평문 대본). srcIdx: 원본 줄/블록 번호 */
+data class Cue(val startMs: Long, val endMs: Long, val text: String, val srcIdx: Int = -1) {
+    val hasTime: Boolean get() = startMs >= 0
+}
+
+/** 시간이 하나라도 있으면 동기화 가능 */
+fun cuesAreTimed(cues: List<Cue>): Boolean = cues.any { it.hasTime }
 
 data class SubtitleResult(
     val fileName: String?,      // 찾은 자막 파일 이름 (없으면 null)
@@ -52,29 +57,81 @@ fun decodeSubtitleEx(bytes: ByteArray): DecodedSubtitle {
     }
 }
 
-/** 파일 확장자(와 내용)로 형식 판단: "lrc" / "srt"(srt·vtt 공용) / null(자막 아님) */
+/** 파일 확장자(와 내용)로 형식 판단: "lrc" / "srt" / "text"(평문·부분 시간) / null */
 private fun subtitleKind(fileName: String, text: String): String? =
     when (fileName.substringAfterLast('.').lowercase()) {
         "lrc" -> "lrc"
-        // .txt 는 내용을 보고 판단: 시간 정보가 있으면 자막, 없으면(그냥 글) 자막이 아님
+        // .txt: 시간 있으면 srt/lrc, 없어도 평문 대본으로 읽음
         "txt" -> when {
             text.contains("-->") -> "srt"
-            lrcTimeRegex.containsMatchIn(text) -> "lrc"
-            else -> null
+            else -> "text"  // 순수 대본 또는 [mm:ss]가 섞인 줄
         }
         else -> "srt"
     }
 
 private fun normalizeNewlines(raw: String): String = raw.replace("\r\n", "\n").replace('\r', '\n')
 
-/** 파일 확장자에 따라 lrc / srt·vtt 파서를 선택 */
+/** 파일 확장자에 따라 lrc / srt·vtt / 평문 파서를 선택 */
 fun parseSubtitle(fileName: String, rawText: String): List<Cue> {
     val text = normalizeNewlines(rawText)
     return when (subtitleKind(fileName, text)) {
         "lrc" -> parseLrc(text)
         "srt" -> parseSrtVtt(text)
+        "text" -> parseTextScript(text)
         else -> emptyList()
     }
+}
+
+/**
+ * 평문 대본(+ 일부 줄만 LRC 시간이 있는 경우).
+ * 빈 줄은 건너뛰고, 시간이 없는 줄은 startMs = -1.
+ */
+private fun parseTextScript(text: String): List<Cue> {
+    val cues = ArrayList<Cue>()
+    val timed = ArrayList<Pair<Int, Long>>() // cue index, start
+    for ((li, line) in text.split('\n').withIndex()) {
+        val raw = line.trimEnd()
+        if (raw.isBlank()) continue
+        val l = raw.trim()
+        if (l.startsWith("[") && !lrcTimeRegex.containsMatchIn(l) && l.contains(':') && !l.contains("]")) {
+            // [ar:..] 같은 메타는 스킵
+            if (Regex("""^\[[a-zA-Z]+:""").containsMatchIn(l)) continue
+        }
+        val matches = lrcTimeRegex.findAll(l).toList()
+        if (matches.isNotEmpty()) {
+            val content = l.substring(matches.last().range.last + 1)
+                .replace(lrcWordTagRegex, "").trim()
+            if (content.isBlank()) continue
+            val m = matches.last()
+            val min = m.groupValues[1].toLong()
+            val sec = m.groupValues[2].toLong()
+            val frac = m.groupValues[3].padEnd(3, '0').take(3).toLongOrNull() ?: 0L
+            val start = ((min * 60 + sec) * 1000 + frac).coerceAtLeast(0L)
+            timed.add(cues.size to start)
+            cues.add(Cue(start, start + 5000, content, li))
+        } else {
+            // 순수 텍스트 줄
+            if (l.startsWith("[") && l.endsWith("]") && !l.contains(" ")) continue // [ti:..] 등
+            cues.add(Cue(-1L, -1L, l, li))
+        }
+    }
+    // 시간 있는 줄의 endMs 보정
+    val timedSorted = timed.sortedBy { it.second }
+    for (i in timedSorted.indices) {
+        val (ci, start) = timedSorted[i]
+        val end = if (i + 1 < timedSorted.size) timedSorted[i + 1].second else start + 5000
+        val c = cues[ci]
+        cues[ci] = c.copy(endMs = end)
+    }
+    return cues
+}
+
+private fun formatLrcTime(ms: Long): String {
+    val t = ms.coerceAtLeast(0L)
+    val m = t / 60000
+    val s = (t % 60000) / 1000
+    val cs = (t % 1000) / 10  // centiseconds
+    return "%02d:%02d.%02d".format(m, s, cs)
 }
 
 private val lrcTimeRegex = Regex("""\[(\d{1,3}):(\d{1,2})(?:[.:](\d{1,3}))?\]""")
@@ -186,14 +243,26 @@ private fun parseTimestamp(s: String): Long? {
     }
 }
 
-/** 재생 위치(ms)에 해당하는 줄의 인덱스(이진 탐색). 첫 자막 전이면 -1 */
+/** 재생 위치(ms)에 해당하는 줄의 인덱스(이진 탐색). 시간 없는 대본이면 -1 */
 fun findCueIndex(cues: List<Cue>, positionMs: Long): Int {
+    if (!cuesAreTimed(cues)) return -1
+    // 시간 없는 줄이 섞여 있으면 시간 있는 줄만 대상
     var lo = 0
     var hi = cues.size - 1
     var ans = -1
     while (lo <= hi) {
         val mid = (lo + hi) ushr 1
-        if (cues[mid].startMs <= positionMs) {
+        val start = cues[mid].startMs
+        if (start < 0) {
+            // 이진 탐색 깨지지 않게 앞쪽 미시간 줄은 스킵 방향으로
+            if (mid + 1 <= hi && cues[mid + 1].startMs >= 0 && cues[mid + 1].startMs <= positionMs) {
+                lo = mid + 1
+            } else {
+                hi = mid - 1
+            }
+            continue
+        }
+        if (start <= positionMs) {
             ans = mid
             lo = mid + 1
         } else {
@@ -212,7 +281,7 @@ private fun normName(s: String): String =
  * 같은 이름의 자막을 찾아 파싱한다. 백그라운드 스레드에서 호출할 것.
  * 찾는 이름(앞에서부터 우선): lrc -> vtt -> srt -> txt (각각 곡.mp3.확장자 / 곡.확장자)
  *   ("곡.mp3"는 곡 파일의 전체 이름이라 mp3, wav, flac, m4a 등 모든 확장자에 똑같이 적용됨)
- * .txt 는 안에 시간 정보(vtt/srt/lrc 형식)가 있을 때만 자막으로 인정한다.
+ * .txt 는 시간 없어도 같은 이름이면 평문 대본으로 읽는다.
  */
 fun loadSubtitle(
     context: Context,
@@ -259,7 +328,7 @@ fun loadSubtitle(
             if (isTxt && bytes.size > 2_000_000) continue   // 너무 큰 txt는 자막이 아닌 것으로 봄
             val cues = parseSubtitle(key, decodeSubtitle(bytes))
             if (cues.isNotEmpty()) return SubtitleResult(key, cues, null, docId)
-            if (!isTxt && fallback == null) fallback = SubtitleResult(key, cues, null, docId)
+            if (fallback == null) fallback = SubtitleResult(key, cues, null, docId)
         }
         fallback ?: SubtitleResult(null, emptyList())
     } catch (e: Throwable) {
@@ -353,21 +422,133 @@ fun saveCueEdit(
         val normalized = normalizeNewlines(dec.text)
         val kind = subtitleKind(name, normalized)
             ?: return SaveEditResult(null, "자막 형식을 알 수 없어요")
-        val current = if (kind == "lrc") parseLrc(normalized) else parseSrtVtt(normalized)
+        val current = when (kind) {
+            "lrc" -> parseLrc(normalized)
+            "text" -> parseTextScript(normalized)
+            else -> parseSrtVtt(normalized)
+        }
         current.firstOrNull { it.srcIdx == cue.srcIdx && it.startMs == cue.startMs && it.text == cue.text }
             ?: return SaveEditResult(null, "자막 파일이 앱 밖에서 바뀐 것 같아요. 곡을 다시 선택해 주세요")
-        val patched = (if (kind == "lrc") patchLrc(normalized, cue, cleaned)
-        else patchSrtVtt(name.endsWith(".vtt"), normalized, cue, cleaned))
-            ?: return SaveEditResult(null, "수정할 위치를 찾지 못했어요")
+        val patched = when (kind) {
+            "lrc" -> patchLrc(normalized, cue, cleaned)
+            "text" -> patchPlainLine(normalized, cue, cleaned)
+            else -> patchSrtVtt(name.endsWith(".vtt"), normalized, cue, cleaned)
+        } ?: return SaveEditResult(null, "수정할 위치를 찾지 못했어요")
         val out = if (crlf) patched.replace("\n", "\r\n") else patched
         val (outBytes, note) = encodeSubtitle(out, dec)
         context.contentResolver.openOutputStream(uri, "wt")?.use { it.write(outBytes) }
             ?: return SaveEditResult(null, "자막 파일에 쓸 수 없어요")
-        val newCues = if (kind == "lrc") parseLrc(patched) else parseSrtVtt(patched)
+        val newCues = parseSubtitle(name, patched)
         SaveEditResult(SubtitleResult(name, newCues, null, docId), null, note)
     } catch (e: SecurityException) {
         SaveEditResult(null, "저장 권한이 없어요. [폴더 선택]을 한 번 다시 해 주세요")
     } catch (e: Throwable) {
         SaveEditResult(null, "저장 실패: ${e.message ?: e.toString()}")
     }
+}
+
+/** 평문 대본: srcIdx 줄의 본문만 교체 (앞 시간 태그가 있으면 유지) */
+private fun patchPlainLine(text: String, cue: Cue, newBody: String): String? {
+    val lines = text.split('\n').toMutableList()
+    val line = lines.getOrNull(cue.srcIdx) ?: return null
+    val matches = lrcTimeRegex.findAll(line).toList()
+    lines[cue.srcIdx] = if (matches.isNotEmpty()) {
+        val m = matches.last()
+        line.substring(0, m.range.last + 1) + " " + newBody.replace("\n", " ")
+    } else {
+        newBody.replace("\n", " ")
+    }
+    return lines.joinToString("\n")
+}
+
+/**
+ * 전체 자막 화면에서 줄 클릭으로 현재 재생 시각을 타임스탬프로 찍음.
+ * 평문/부분 시간 대본은 LRC 형식 줄로 다시 써서 저장한다.
+ */
+fun saveCueTimestamp(
+    context: Context,
+    treeUri: Uri,
+    sub: SubtitleResult,
+    cueIndex: Int,
+    timeMs: Long
+): SaveEditResult {
+    val docId = sub.docId
+    val name = sub.fileName
+    if (docId == null || name == null) return SaveEditResult(null, "수정할 자막 파일을 찾지 못했어요")
+    if (cueIndex !in sub.cues.indices) return SaveEditResult(null, "줄 번호가 올바르지 않아요")
+    return try {
+        val uri = DocumentsContract.buildDocumentUriUsingTree(treeUri, docId)
+        val bytes = context.contentResolver.openInputStream(uri)?.use { it.readBytes() }
+            ?: return SaveEditResult(null, "자막 파일을 열 수 없어요")
+        val dec = decodeSubtitleEx(bytes)
+        val crlf = dec.text.contains("\r\n")
+        val normalized = normalizeNewlines(dec.text)
+        val kind = subtitleKind(name, normalized) ?: "text"
+        val cues = sub.cues.toMutableList()
+        val old = cues[cueIndex]
+        val t = timeMs.coerceAtLeast(0L)
+        cues[cueIndex] = old.copy(startMs = t, endMs = t + 5000)
+
+        // srt/vtt 는 해당 블록 시작 시간만 패치, 그 외(평문·lrc)는 줄 단위 LRC 재작성
+        val patched = when (kind) {
+            "srt" -> patchSrtVttTime(name.endsWith(".vtt"), normalized, old, t)
+                ?: rewriteAsLrcLines(normalized, cues)
+            else -> rewriteAsLrcLines(normalized, cues)
+        }
+        val out = if (crlf) patched.replace("\n", "\r\n") else patched
+        val (outBytes, note) = encodeSubtitle(out, dec)
+        context.contentResolver.openOutputStream(uri, "wt")?.use { it.write(outBytes) }
+            ?: return SaveEditResult(null, "자막 파일에 쓸 수 없어요")
+        val newCues = parseSubtitle(name, patched)
+        SaveEditResult(
+            SubtitleResult(name, newCues, null, docId),
+            null,
+            note ?: "시간 ${formatLrcTime(t)} 저장"
+        )
+    } catch (e: SecurityException) {
+        SaveEditResult(null, "저장 권한이 없어요. [폴더 선택]을 한 번 다시 해 주세요")
+    } catch (e: Throwable) {
+        SaveEditResult(null, "저장 실패: ${e.message ?: e.toString()}")
+    }
+}
+
+/** 원본 줄 구조를 유지한 채, 각 cue 의 시간에 맞춰 LRC 태그 부여 */
+private fun rewriteAsLrcLines(original: String, cues: List<Cue>): String {
+    val lines = original.split('\n').toMutableList()
+    for (c in cues) {
+        if (c.srcIdx !in lines.indices) continue
+        val body = c.text.replace("\n", " ")
+        lines[c.srcIdx] = if (c.hasTime) "[${formatLrcTime(c.startMs)}]$body" else body
+    }
+    return lines.joinToString("\n")
+}
+
+/** srt/vtt 블록의 시작 시각만 바꿈 */
+private fun patchSrtVttTime(isVtt: Boolean, text: String, cue: Cue, newStartMs: Long): String? {
+    val (ts, te) = trimBounds(text)
+    val core = text.substring(ts, te)
+    val r = blockRanges(core).getOrNull(cue.srcIdx) ?: return null
+    val block = core.substring(r.first, r.second)
+    val lines = block.split('\n').toMutableList()
+    val ti = lines.indexOfFirst { it.contains("-->") }
+    if (ti < 0) return null
+    val arrow = lines[ti]
+    val endPart = arrow.substringAfter("-->", "").trim().substringBefore(' ').trim()
+    val startStr = formatSrtTime(newStartMs, isVtt)
+    val endStr = if (endPart.isNotEmpty()) endPart else formatSrtTime(newStartMs + 5000, isVtt)
+    lines[ti] = "$startStr --> $endStr"
+    val newBlock = lines.joinToString("\n")
+    return text.substring(0, ts) +
+        core.substring(0, r.first) + newBlock + core.substring(r.second) +
+        text.substring(te)
+}
+
+private fun formatSrtTime(ms: Long, vtt: Boolean): String {
+    val t = ms.coerceAtLeast(0L)
+    val h = t / 3600000
+    val m = (t % 3600000) / 60000
+    val s = (t % 60000) / 1000
+    val frac = t % 1000
+    val sep = if (vtt) '.' else ','
+    return "%02d:%02d:%02d%c%03d".format(h, m, s, sep, frac)
 }
