@@ -93,7 +93,8 @@ import kotlinx.coroutines.withContext
 /** 화면 전환 애니메이션의 기준이 되는 "현재 화면" 정보 */
 data class Screen(val tab: Int, val artist: String?, val album: String?)
 
-val TAB_TITLES = listOf("좋아요", "앨범", "아티스트", "장르", "플레이리스트")
+// 0좋아요 1앨범 2아티스트 3장르 4플레이리스트 5앨범아티스트
+val TAB_TITLES = listOf("좋아요", "앨범", "아티스트", "장르", "플레이리스트", "앨범 아티스트")
 
 /** 가로 스크롤 텍스트 탭. 선택된 탭은 크고 진하게 (부드럽게 변함) */
 @Composable

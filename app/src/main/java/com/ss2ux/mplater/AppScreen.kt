@@ -135,7 +135,7 @@ fun AppScreen(
     var scanning by remember { mutableStateOf(false) }
 
     // ---- 화면 상태 ----
-    // 탭 번호는 고정 (0좋아요 1앨범 2아티스트 3장르 4플레이리스트), 화면에 보이는 순서만 tabOrder로 바뀜
+    // 탭 번호는 고정 (0좋아요 1앨범 2아티스트 3장르 4플레이리스트 5앨범아티스트), 화면에 보이는 순서만 tabOrder로 바뀜
     var tabOrder by remember { mutableStateOf(loadTabOrder(prefs)) }
     var tab by rememberSaveable { mutableStateOf(1) }     // SEARCH_TAB(99)이면 검색 화면
     var lastTab by rememberSaveable { mutableStateOf(1) } // 검색을 닫으면 돌아갈 탭
@@ -160,9 +160,12 @@ fun AppScreen(
     var albumArtistSortIdx by remember {
         mutableStateOf(prefs.getInt("albumArtistSort", 1).coerceIn(0, ArtistSort.values().size - 1))
     }
-    // 장르 탭: 앨범 아티스트 "A / B" 를 각각 표시 (기본 켜짐)
+    // 앨범 아티스트 / 장르: "A · B" 를 각각 표시 (기본 켜짐)
     var splitAlbumArtists by remember {
         mutableStateOf(prefsSplitAlbumArtists(prefs))
+    }
+    var genreSortIdx by remember {
+        mutableStateOf(prefs.getInt("genreSort", 1).coerceIn(0, ArtistSort.values().size - 1))
     }
 
     // ---- 재생 상태 ----
@@ -500,6 +503,12 @@ fun AppScreen(
             ArtistSort.values()[albumArtistSortIdx]
         )
     }
+    val genreGroups = remember(albums, genreSortIdx, splitAlbumArtists) {
+        sortArtists(
+            groupGenres(albums, splitGenres = splitAlbumArtists),
+            ArtistSort.values()[genreSortIdx]
+        )
+    }
 
     // 선택한 폴더에서 목록에 없는 새 음악 파일을 찾아 안드로이드에 스캔을 요청하고 목록을 다시 읽음
     fun startRescan() {
@@ -697,7 +706,12 @@ fun AppScreen(
                 label = "screen"
             ) { s ->
                 val detailAlbum = s.album?.let { p -> albums.firstOrNull { it.path == p } }
-                val groups = if (s.tab == 2) artistGroups else albumArtistGroups
+                val groups = when (s.tab) {
+                    2 -> artistGroups
+                    3 -> genreGroups
+                    5 -> albumArtistGroups
+                    else -> artistGroups
+                }
                 val openedGroup = s.artist?.let { n -> groups.firstOrNull { it.name == n } }
 
                 when {
@@ -762,11 +776,15 @@ fun AppScreen(
                             fadeKey = albumSortIdx
                         )
                     }
-                    // 4) 아티스트 / 장르 탭 - 한 묶음의 앨범 목록
-                    (s.tab == 2 || s.tab == 3) && openedGroup != null -> Column(modifier = Modifier.fillMaxSize()) {
+                    // 4) 아티스트 / 장르 / 앨범 아티스트 탭 - 한 묶음의 앨범 목록
+                    (s.tab == 2 || s.tab == 3 || s.tab == 5) && openedGroup != null -> Column(modifier = Modifier.fillMaxSize()) {
                         val covers = rememberCoverStore()
                         var pickOpen by remember { mutableStateOf(false) }
-                        val coverKey = (if (s.tab == 2) "artist" else "genre") + ":" + openedGroup.name
+                        val coverKey = when (s.tab) {
+                            2 -> "artist"
+                            3 -> "genre"
+                            else -> "albumArtist"
+                        } + ":" + openedGroup.name
                         Row(
                             modifier = Modifier.fillMaxWidth().padding(bottom = 12.dp),
                             verticalAlignment = Alignment.CenterVertically
@@ -811,30 +829,54 @@ fun AppScreen(
                             )
                         }
                     }
-                    // 5) 아티스트 / 장르 탭 - 목록
-                    s.tab == 2 || s.tab == 3 -> Column(modifier = Modifier.fillMaxSize()) {
-                        val isArtistTab = s.tab == 2
-                        val idx = if (isArtistTab) artistSortIdx else albumArtistSortIdx
+                    // 5) 아티스트 / 장르 / 앨범 아티스트 탭 - 목록
+                    s.tab == 2 || s.tab == 3 || s.tab == 5 -> Column(modifier = Modifier.fillMaxSize()) {
+                        val idx = when (s.tab) {
+                            2 -> artistSortIdx
+                            3 -> genreSortIdx
+                            else -> albumArtistSortIdx
+                        }
+                        val countText = when (s.tab) {
+                            2 -> "${groups.size}명"
+                            3 -> "${groups.size}개"
+                            else -> "${groups.size}명"
+                        }
+                        val coverPrefix = when (s.tab) {
+                            2 -> "artist"
+                            3 -> "genre"
+                            else -> "albumArtist"
+                        }
                         SortRow(
-                            countText = if (isArtistTab) "${groups.size}명" else "${groups.size}개",
+                            countText = countText,
                             currentLabel = ArtistSort.values()[idx].label,
                             options = ArtistSort.values().map { it.label },
                             onSelect = { i ->
-                                if (isArtistTab) {
-                                    artistSortIdx = i
-                                    prefs.edit().putInt("artistSort", i).apply()
-                                } else {
-                                    albumArtistSortIdx = i
-                                    prefs.edit().putInt("albumArtistSort", i).apply()
+                                when (s.tab) {
+                                    2 -> {
+                                        artistSortIdx = i
+                                        prefs.edit().putInt("artistSort", i).apply()
+                                    }
+                                    3 -> {
+                                        genreSortIdx = i
+                                        prefs.edit().putInt("genreSort", i).apply()
+                                    }
+                                    else -> {
+                                        albumArtistSortIdx = i
+                                        prefs.edit().putInt("albumArtistSort", i).apply()
+                                    }
                                 }
                             }
                         )
                         ArtistGrid(
                             groups = groups,
                             onClick = { selectedArtist = it.name },
-                            coverPrefix = if (isArtistTab) "artist" else "genre",
+                            coverPrefix = coverPrefix,
                             modifier = Modifier.weight(1f).fillMaxWidth(),
-                            state = if (isArtistTab) artistGridState else genreGridState,
+                            state = when (s.tab) {
+                                2 -> artistGridState
+                                3 -> genreGridState
+                                else -> genreGridState
+                            },
                             showIndex = ArtistSort.values()[idx] == ArtistSort.NAME,
                             fadeKey = idx
                         )

@@ -20,8 +20,8 @@ import androidx.compose.ui.unit.sp
 /** 검색 화면일 때 tab 값으로 쓰는 특수 번호 (0~4는 실제 탭) */
 const val SEARCH_TAB = 99
 
-/** 기본 탭 순서: 좋아요(0) / 앨범(1) / 장르(3) / 아티스트(2) / 플레이리스트(4) */
-val DEFAULT_TAB_ORDER = listOf(0, 1, 3, 2, 4)
+/** 기본 탭 순서: 좋아요 / 앨범 / 장르 / 아티스트 / 앨범 아티스트 / 플레이리스트 */
+val DEFAULT_TAB_ORDER = listOf(0, 1, 3, 2, 5, 4)
 
 /** 저장된 탭 순서를 읽음. 값이 이상하면 기본 순서 */
 fun loadTabOrder(prefs: SharedPreferences): List<Int> {
@@ -35,7 +35,7 @@ fun saveTabOrder(prefs: SharedPreferences, order: List<Int>) {
     prefs.edit().putString("tabOrder", order.joinToString(",")).apply()
 }
 
-/** 폴더(앨범) 단위 검색: 폴더 이름 / 아티스트 / 앨범 아티스트(장르) 태그 / 곡 제목에 검색어가 들어 있으면 포함 */
+/** 폴더(앨범) 단위 검색: 폴더 이름 / 아티스트 / 앨범 아티스트 / 장르 / 곡 제목에 검색어가 들어 있으면 포함 */
 fun searchAlbums(albums: List<Album>, query: String): List<Album> {
     val k = query.trim().lowercase()
     if (k.isEmpty()) return emptyList()
@@ -43,6 +43,7 @@ fun searchAlbums(albums: List<Album>, query: String): List<Album> {
         a.name.lowercase().contains(k) ||
             a.artist.lowercase().contains(k) ||
             a.albumArtist.lowercase().contains(k) ||
+            a.genre.lowercase().contains(k) ||
             a.artists.any { it.lowercase().contains(k) } ||
             a.tracks.any { it.title.lowercase().contains(k) }
     }.sortedWith(nameComparator<Album> { it.name })
@@ -55,6 +56,7 @@ fun searchSubtitle(a: Album, query: String): String {
     val byAlbum = a.name.lowercase().contains(k) ||
         a.artist.lowercase().contains(k) ||
         a.albumArtist.lowercase().contains(k) ||
+        a.genre.lowercase().contains(k) ||
         a.artists.any { it.lowercase().contains(k) }
     if (byAlbum) return a.artist
     val t = a.tracks.firstOrNull { it.title.lowercase().contains(k) } ?: return a.artist

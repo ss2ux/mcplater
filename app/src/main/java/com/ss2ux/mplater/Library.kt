@@ -24,6 +24,7 @@ data class Album(
     val name: String,
     val artist: String,         // 가장 많은 곡의 아티스트 (앨범 목록 표기용)
     val albumArtist: String,    // 앨범 아티스트 태그 (없으면 artist)
+    val genre: String,          // 장르 태그 (없으면 "")
     val artists: List<String>,  // 이 앨범 곡들에 등장하는 모든 아티스트
     val year: Int,              // 발매 연도 (모르면 0)
     val releaseDate: Int,       // 발매일 yyyyMMdd (월일을 모르면 20250000 처럼 0 으로 채움, 모르면 0). 발매 순 정렬에 쓴다
@@ -80,7 +81,8 @@ private class Row(
     val year: Int,
     val added: Long,
     val modified: Long,
-    val albumArtist: String
+    val albumArtist: String,
+    val genre: String
 )
 
 private fun mostCommon(list: List<String>): String? =
@@ -117,8 +119,9 @@ fun mediaStoreFingerprint(context: Context, folder: String): Pair<Int, Long> {
 
 fun queryAlbums(context: Context, folder: String): List<Album> {
     val collection = MediaStore.Audio.Media.EXTERNAL_CONTENT_URI
-    // ALBUM_ARTIST 열은 Android 11(API 30)부터 있음
+    // ALBUM_ARTIST / GENRE 열은 Android 11(API 30)부터 있음
     val hasAlbumArtist = Build.VERSION.SDK_INT >= 30
+    val hasGenre = Build.VERSION.SDK_INT >= 30
     val cols = mutableListOf(
         MediaStore.Audio.Media._ID,
         MediaStore.Audio.Media.TITLE,
@@ -132,6 +135,7 @@ fun queryAlbums(context: Context, folder: String): List<Album> {
         MediaStore.Audio.Media.DATE_MODIFIED
     )
     if (hasAlbumArtist) cols.add(MediaStore.Audio.Media.ALBUM_ARTIST)
+    if (hasGenre) cols.add(MediaStore.Audio.Media.GENRE)
 
     val selection = "${MediaStore.Audio.Media.RELATIVE_PATH} LIKE ?"
     val args = arrayOf("$folder%")
@@ -148,12 +152,16 @@ fun queryAlbums(context: Context, folder: String): List<Album> {
         val iAdded = c.getColumnIndexOrThrow(MediaStore.Audio.Media.DATE_ADDED)
         val iMod = c.getColumnIndexOrThrow(MediaStore.Audio.Media.DATE_MODIFIED)
         val iAA = if (hasAlbumArtist) c.getColumnIndex(MediaStore.Audio.Media.ALBUM_ARTIST) else -1
+        val iGenre = if (hasGenre) c.getColumnIndex(MediaStore.Audio.Media.GENRE) else -1
         while (c.moveToNext()) {
             val id = c.getLong(iId)
             val path = c.getString(iPath) ?: continue
             val artist = c.getString(iArtist)?.takeIf { it != "<unknown>" } ?: ""
             val albumArtist = if (iAA >= 0) {
                 c.getString(iAA)?.takeIf { it.isNotBlank() && it != "<unknown>" } ?: ""
+            } else ""
+            val genre = if (iGenre >= 0) {
+                c.getString(iGenre)?.takeIf { it.isNotBlank() && it != "<unknown>" } ?: ""
             } else ""
             var year = c.getInt(iYear)
             if (year > 9999) year /= 10000   // 20180301 같은 형태 대비
@@ -168,7 +176,7 @@ fun queryAlbums(context: Context, folder: String): List<Album> {
                 displayName = c.getString(iName) ?: ""
             )
             groups.getOrPut(path) { mutableListOf() }
-                .add(Row(track, year, c.getLong(iAdded), c.getLong(iMod), albumArtist))
+                .add(Row(track, year, c.getLong(iAdded), c.getLong(iMod), albumArtist, genre))
         }
     }
     // MediaStore 의 YEAR 는 연도만 있어서, 월/일은 태그(TDRC 등)에서 직접 읽는다 (곡 id+수정시각으로 저장해 두고 재사용)
@@ -178,6 +186,7 @@ fun queryAlbums(context: Context, folder: String): List<Album> {
         val tracks = sorted.map { it.track }
         val artist = mostCommon(tracks.map { it.artist }) ?: "알 수 없는 아티스트"
         val albumArtist = mostCommon(rows.map { it.albumArtist }) ?: artist
+        val genre = mostCommon(rows.map { it.genre }) ?: ""
         val artists = tracks.map { it.artist }.filter { it.isNotBlank() }.distinct()
             .ifEmpty { listOf(artist) }
         // 앨범 발매일: 월/일까지 있는 곡을 찾을 때까지만 읽는다 (보통 첫 곡 하나). 못 찾으면 MediaStore 연도로 대신한다
@@ -194,6 +203,7 @@ fun queryAlbums(context: Context, folder: String): List<Album> {
             name = path.trimEnd('/').substringAfterLast('/'),
             artist = artist,
             albumArtist = albumArtist,
+            genre = genre,
             artists = artists,
             year = if (releaseDate > 0) releaseDate / 10000 else mediaYear,
             releaseDate = releaseDate,
@@ -234,7 +244,7 @@ fun splitNameList(s: String): List<String> {
 
 /**
  * byAlbumArtist = false: 곡 아티스트 기준 (한 앨범이 여러 아티스트 아래에 나올 수 있음)
- * byAlbumArtist = true : 앨범 아티스트(장르 탭) 기준
+ * byAlbumArtist = true : 앨범 아티스트 기준
  * splitAlbumArtists = true 면 "A · B" 를 A·B 각각에 앨범을 넣고,
  * false 면 가장 앞 이름 하나만 쓴다.
  */
@@ -253,6 +263,34 @@ fun groupArtists(
                 else -> listOf(parts.first())
             }
         } else a.artists
+        for (k in keys) map.getOrPut(k) { mutableListOf() }.add(a)
+    }
+    return map.map { (name, list) ->
+        ArtistGroup(
+            name,
+            list.sortedWith(
+                compareByDescending<Album> { it.releaseDate }.thenByDescending { it.addedAt }
+            )
+        )
+    }
+}
+
+/**
+ * 실제 장르 태그(TCON / MediaStore GENRE) 기준 그룹.
+ * 빈 장르는 "장르 없음"으로 묶는다. "A · B" 형태면 각각에 넣는다.
+ */
+fun groupGenres(
+    albums: List<Album>,
+    splitGenres: Boolean = true
+): List<ArtistGroup> {
+    val map = LinkedHashMap<String, MutableList<Album>>()
+    for (a in albums) {
+        val parts = splitNameList(a.genre)
+        val keys = when {
+            parts.isEmpty() -> listOf("장르 없음")
+            splitGenres -> parts
+            else -> listOf(parts.first())
+        }
         for (k in keys) map.getOrPut(k) { mutableListOf() }.add(a)
     }
     return map.map { (name, list) ->

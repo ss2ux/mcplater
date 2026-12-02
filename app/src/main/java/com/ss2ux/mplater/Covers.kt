@@ -31,7 +31,7 @@ import androidx.compose.ui.unit.sp
 
 /**
  * 대표 앨범아트 선택 저장소. "어느 그룹의 대표 = 어느 앨범(폴더경로)"만 기억함.
- * 키: 플레이리스트 = "pl:번호", 아티스트 = "artist:이름", 장르(앨범 아티스트) = "genre:이름"
+ * 키: 플레이리스트 = "pl:번호", 아티스트 = "artist:이름", 장르 = "genre:이름", 앨범 아티스트 = "albumArtist:이름"
  * 음악 파일이나 이미지 파일은 전혀 건드리지 않고, 설정 파일(SharedPreferences)에 글자만 저장함.
  */
 class CoverStore private constructor(ctx: Context) {
