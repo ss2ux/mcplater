@@ -476,6 +476,7 @@ fun AppScreen(
             r.error != null -> "자막 읽기 오류: ${r.error}"
             r.fileName == null -> "자막 없음 (${track.displayName})"
             r.cues.isEmpty() -> "자막 파일 ${r.fileName} 은 찾았지만 0줄 (형식 확인 필요)"
+            !cuesAreTimed(r.cues) -> "대본 O: ${r.fileName} · ${r.cues.size}줄 (시간 없음 · 스크롤/시간 찍기)"
             else -> "자막 O: ${r.fileName} · ${r.cues.size}줄"
         }
     }
@@ -975,6 +976,31 @@ fun AppScreen(
                                 subtitleStatus = "자막 O: ${saved.fileName} · ${saved.cues.size}줄"
                             }
                             Toast.makeText(context, out.note ?: "자막을 저장했어요", Toast.LENGTH_SHORT).show()
+                        }
+                    }
+                },
+                onStampCue = onStampCue@{ index, timeMs ->
+                    val cur = subtitle
+                    val tu = treeUri
+                    if (cur == null || tu == null) return@onStampCue
+                    val editedTrackId = nowId
+                    scope.launch {
+                        val out = withContext(Dispatchers.IO) {
+                            saveCueTimestamp(context, Uri.parse(tu), cur, index, timeMs)
+                        }
+                        val saved = out.result
+                        if (saved == null) {
+                            Toast.makeText(context, out.error ?: "시간 저장 실패", Toast.LENGTH_LONG).show()
+                        } else {
+                            if (nowId == editedTrackId) {
+                                subtitle = saved
+                                subtitleStatus = if (cuesAreTimed(saved.cues)) {
+                                    "자막 O: ${saved.fileName} · ${saved.cues.size}줄"
+                                } else {
+                                    "대본 O: ${saved.fileName} · ${saved.cues.size}줄 (시간 찍는 중)"
+                                }
+                            }
+                            Toast.makeText(context, out.note ?: "시간을 저장했어요", Toast.LENGTH_SHORT).show()
                         }
                     }
                 }
