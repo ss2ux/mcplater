@@ -51,7 +51,7 @@ import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import kotlinx.coroutines.delay
 
-/** 세로 화면의 앨범아트 아래 자막: 과거 1 + 현재 + 미래 4. 누르면 전체 자막. 줄이 바뀔 때 부드럽게 위로 밀림 */
+/** 세로 화면의 앨범아트 아래 자막. 시간 있으면 동기화 창, 없으면 전체 스크롤 가능 대본. */
 @OptIn(ExperimentalAnimationApi::class)
 @Composable
 fun MiniLyrics(
@@ -62,12 +62,37 @@ fun MiniLyrics(
     modifier: Modifier,
     onClick: () -> Unit
 ) {
+    val timed = remember(cues) { cuesAreTimed(cues) }
     Box(
         modifier = modifier.clickable(enabled = cues.isNotEmpty(), onClick = onClick),
         contentAlignment = Alignment.Center
     ) {
         if (cues.isEmpty()) {
             Text(status, fontSize = 13.sp, color = PDim)
+        } else if (!timed) {
+            // 평문 대본: 사용자가 직접 스크롤
+            Column(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .verticalScroll(rememberScrollState()),
+                horizontalAlignment = Alignment.CenterHorizontally
+            ) {
+                Text(
+                    "시간 없는 대본 · 스크롤 / 탭하면 전체 보기",
+                    fontSize = 11.sp,
+                    color = PDim,
+                    modifier = Modifier.padding(bottom = 6.dp)
+                )
+                cues.forEach { cue ->
+                    Text(
+                        cue.text,
+                        fontSize = 14.sp,
+                        color = LyricOtherColor,
+                        textAlign = TextAlign.Center,
+                        modifier = Modifier.fillMaxWidth().padding(vertical = 3.dp)
+                    )
+                }
+            }
         } else {
             // 첫 자막 전에는 맨 처음 자막부터 보여줌 (강조는 하지 않음)
             val center = idx.coerceAtLeast(0)
@@ -145,8 +170,10 @@ internal fun CueEditDialog(cue: Cue, onSave: (String) -> Unit, onDismiss: () -> 
 }
 
 /**
- * 전체 자막 목록. 현재 줄 강조 + 자동 스크롤(현재 줄을 위쪽 35% 지점에),
- * 줄을 누르면 그 시점으로 이동, 줄을 길게 누르면 텍스트 수정 (onEdit 이 있을 때)
+ * 전체 자막 목록.
+ * - 시간 있음: 현재 줄 강조 + 자동 스크롤, 탭=seek (stampMode 면 타임스탬프 찍기)
+ * - 시간 없음: 자유 스크롤, stampMode 에서 탭=현재 재생 시각 찍기
+ * - 길게 누르기: 텍스트 수정 (onEdit)
  */
 @OptIn(ExperimentalFoundationApi::class)
 @Composable
@@ -156,9 +183,12 @@ fun LyricsList(
     active: Boolean,
     onSeek: (Long) -> Unit,
     modifier: Modifier = Modifier,
-    onEdit: ((Int, String) -> Unit)? = null
+    onEdit: ((Int, String) -> Unit)? = null,
+    stampMode: Boolean = false,
+    onStamp: ((Int) -> Unit)? = null
 ) {
     val haptic = LocalHapticFeedback.current
+    val timed = remember(cues) { cuesAreTimed(cues) }
     var editIdx by remember { mutableStateOf(-1) }
     val editing = cues.getOrNull(editIdx)
     if (editing != null && onEdit != null) {
@@ -183,10 +213,10 @@ fun LyricsList(
             if (i is DragInteraction) lastUserTouch[0] = SystemClock.elapsedRealtime()
         }
     }
-    LaunchedEffect(idx) {
+    LaunchedEffect(idx, timed, stampMode) {
+        if (!timed || stampMode) return@LaunchedEffect
         if (idx < 0) return@LaunchedEffect
         if (SystemClock.elapsedRealtime() - lastUserTouch[0] < 4000L) return@LaunchedEffect
-        // 목록 높이의 35%만큼 위에 여유를 두고 현재 줄을 맞춤 (낮은 화면에서도 잘리지 않게)
         val vh = listState.layoutInfo.viewportSize.height
         listState.animateScrollToItem(idx, -(vh * 0.35f).toInt())
     }
@@ -197,15 +227,22 @@ fun LyricsList(
         contentPadding = PaddingValues(vertical = 24.dp)
     ) {
         itemsIndexed(cues) { i, cue ->
-            val cur = i == idx && active
-            val lineColor = if (cur) PWhite else LyricOtherColor
+            val cur = timed && i == idx && active
+            val lineColor = when {
+                cur -> PWhite
+                stampMode && cue.hasTime -> Color(0xFF8ECAFF)
+                else -> LyricOtherColor
+            }
             val lineSize by animateFloatAsState(
                 targetValue = if (cur) 18f else 16f,
                 animationSpec = tween(300),
                 label = "lyricSize"
             )
+            val timeHint = if (stampMode) {
+                if (cue.hasTime) "  ·  ${formatTime(cue.startMs)}" else "  ·  미설정"
+            } else ""
             Text(
-                cue.text,
+                cue.text + timeHint,
                 fontSize = lineSize.sp,
                 fontWeight = if (cur) FontWeight.Bold else FontWeight.Normal,
                 color = lineColor,
@@ -214,7 +251,12 @@ fun LyricsList(
                     .combinedClickable(
                         onClick = {
                             lastUserTouch[0] = SystemClock.elapsedRealtime()
-                            onSeek(cue.startMs)
+                            if (stampMode && onStamp != null) {
+                                haptic.performHapticFeedback(HapticFeedbackType.LongPress)
+                                onStamp(i)
+                            } else if (cue.hasTime) {
+                                onSeek(cue.startMs)
+                            }
                         },
                         onLongClick = if (onEdit != null) {
                             {
