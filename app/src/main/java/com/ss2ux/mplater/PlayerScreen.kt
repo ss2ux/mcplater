@@ -362,12 +362,14 @@ fun PlayerScreen(
             modifier = Modifier
                 .fillMaxSize()
                 .background(
+                    // 앨범아트 추출색 → 검정. 화면 전체에서 색이 보이도록 세게
                     Brush.verticalGradient(
-                        0f to topColor,
-                        0.30f to androidx.compose.ui.graphics.lerp(topColor, Color.Black, 0.10f),
-                        0.50f to androidx.compose.ui.graphics.lerp(topColor, Color.Black, 0.40f),
-                        0.68f to androidx.compose.ui.graphics.lerp(topColor, Color.Black, 0.80f),
-                        0.80f to Color.Black   // 화면 높이의 80% 지점부터 아래만 완전한 검정
+                        0.00f to topColor,
+                        0.18f to androidx.compose.ui.graphics.lerp(topColor, Color.Black, 0.15f),
+                        0.40f to androidx.compose.ui.graphics.lerp(topColor, Color.Black, 0.35f),
+                        0.62f to androidx.compose.ui.graphics.lerp(topColor, Color.Black, 0.55f),
+                        0.82f to androidx.compose.ui.graphics.lerp(topColor, Color.Black, 0.78f),
+                        1.00f to Color.Black
                     )
                 )
         ) {
@@ -517,11 +519,11 @@ fun PlayerScreen(
                                     title, fontSize = 20.sp, fontWeight = FontWeight.Bold,
                                     color = PWhite, maxLines = 1, softWrap = false,
                                     textAlign = TextAlign.Center,
-                                    modifier = Modifier.fillMaxWidth().padding(top = 10.dp).basicMarquee(
+                                    modifier = Modifier.fillMaxWidth().padding(top = 8.dp).basicMarquee(
                                         iterations = Int.MAX_VALUE, delayMillis = 1500, velocity = 40.dp
                                     )
                                 )
-                                Spacer(Modifier.height(8.dp))
+                                Spacer(Modifier.height(4.dp))
                                 MiniLyrics(
                                     cues, idx, active, subtitleStatus,
                                     Modifier.weight(1f).fillMaxWidth()

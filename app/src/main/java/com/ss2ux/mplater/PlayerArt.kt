@@ -7,6 +7,7 @@ import androidx.compose.foundation.Image
 import androidx.compose.foundation.background
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.fillMaxSize
+import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
@@ -15,7 +16,6 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Color
-import androidx.compose.ui.graphics.RectangleShape
 import androidx.compose.ui.graphics.asImageBitmap
 import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.platform.LocalContext
@@ -60,8 +60,9 @@ internal suspend fun extractThemeColor(bmp: Bitmap): Color? = withContext(Dispat
         } else {
             val hsl = FloatArray(3)
             ColorUtils.colorToHSL(sw.rgb, hsl)
-            hsl[1] = hsl[1].coerceAtMost(0.70f)
-            hsl[2] = hsl[2].coerceIn(0.20f, 0.38f)   // 예전 0.14~0.30: 너무 어두워 검정과 구분이 안 됐음
+            // 배경 그라데이션이 화면 전체에서 보이도록 채도·명도를 조금 살림
+            hsl[1] = (hsl[1] * 1.15f).coerceIn(0.25f, 0.78f)
+            hsl[2] = hsl[2].coerceIn(0.28f, 0.48f)
             Color(ColorUtils.HSLToColor(hsl))
         }
     } catch (e: Throwable) {
@@ -73,8 +74,8 @@ internal suspend fun extractThemeColor(bmp: Bitmap): Color? = withContext(Dispat
 @Composable
 fun BigArt(bmp: Bitmap?, description: String?, modifier: Modifier = Modifier) {
     Box(
-        // 완전한 사각형 (둥근 모서리 없음)
-        modifier = modifier.clip(RectangleShape).background(Color(0x33FFFFFF)),
+        // 살짝만 둥근 사각형 (이전 28dp 보다 샤프)
+        modifier = modifier.clip(RoundedCornerShape(12.dp)).background(Color(0x33FFFFFF)),
         contentAlignment = Alignment.Center
     ) {
         Crossfade(

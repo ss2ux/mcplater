@@ -51,7 +51,7 @@ import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import kotlinx.coroutines.delay
 
-/** 세로 화면의 앨범아트 아래 자막: 현재 줄 + 위 1줄 + 아래 3줄. 누르면 전체 자막. 줄이 바뀔 때 부드럽게 위로 밀림 */
+/** 세로 화면의 앨범아트 아래 자막: 과거 1 + 현재 + 미래 4. 누르면 전체 자막. 줄이 바뀔 때 부드럽게 위로 밀림 */
 @OptIn(ExperimentalAnimationApi::class)
 @Composable
 fun MiniLyrics(
@@ -83,7 +83,8 @@ fun MiniLyrics(
                     modifier = Modifier.fillMaxWidth().verticalScroll(rememberScrollState()),
                     horizontalAlignment = Alignment.CenterHorizontally
                 ) {
-                    for (i in (c - 1)..(c + 3)) {
+                    // 과거 1 · 현재 · 미래 4
+                    for (i in (c - 1)..(c + 4)) {
                         val cue = cues.getOrNull(i)
                         val isCur = i == idx && active
                         Text(
@@ -92,7 +93,7 @@ fun MiniLyrics(
                             fontWeight = if (isCur) FontWeight.Bold else FontWeight.Normal,
                             color = if (isCur) PWhite else LyricOtherColor,
                             textAlign = TextAlign.Center,
-                            modifier = Modifier.fillMaxWidth().padding(vertical = 3.dp)
+                            modifier = Modifier.fillMaxWidth().padding(vertical = 2.dp)
                         )
                     }
                 }
