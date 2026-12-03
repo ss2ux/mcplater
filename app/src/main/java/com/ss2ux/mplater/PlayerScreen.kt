@@ -498,7 +498,7 @@ fun PlayerScreen(
                                     Text(
                                         when {
                                             stampMode -> "탭=시간 찍기 · 찍힌 줄 길게=시간 삭제"
-                                            onEditCue != null -> "길게 누르면 글 수정(시간 있는 줄은 시간 삭제) · 우측에서 시간 찍기"
+                                            onEditCue != null -> "길게 누르면 글 수정 · 우측에서 시간 찍기"
                                             else -> ""
                                         },
                                         fontSize = 11.sp,

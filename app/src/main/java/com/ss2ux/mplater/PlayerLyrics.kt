@@ -173,7 +173,7 @@ internal fun CueEditDialog(cue: Cue, onSave: (String) -> Unit, onDismiss: () -> 
  * 전체 자막 목록.
  * - 시간 있음: 현재 줄 강조 + 자동 스크롤, 탭=seek (stampMode 면 타임스탬프 찍기)
  * - 시간 없음: 자유 스크롤, stampMode 에서 탭=현재 재생 시각 찍기
- * - 길게 누르기: 텍스트 수정 (onEdit)
+ * - 길게 누르기: 일반=글 수정 / 스탬프 모드=타임스탬프 삭제
  */
 @OptIn(ExperimentalFoundationApi::class)
 @Composable
@@ -264,10 +264,10 @@ fun LyricsList(
                             lastUserTouch[0] = SystemClock.elapsedRealtime()
                             haptic.performHapticFeedback(HapticFeedbackType.LongPress)
                             when {
-                                // 시간이 찍힌 줄: 길게 누르면 타임스탬프 삭제
-                                cue.hasTime && onClearStamp != null -> onClearStamp(i)
-                                // 시간 없는 줄 / 삭제 콜백 없음: 기존처럼 글 수정
-                                onEdit != null -> editIdx = i
+                                // 스탬프 모드: 시간 삭제만 (글 수정 불가)
+                                stampMode && cue.hasTime && onClearStamp != null -> onClearStamp(i)
+                                // 일반 전체 자막: 글 수정만 (시간 삭제 없음)
+                                !stampMode && onEdit != null -> editIdx = i
                             }
                         }
                     )
