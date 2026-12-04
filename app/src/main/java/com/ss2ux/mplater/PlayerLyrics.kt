@@ -159,6 +159,7 @@ private fun ExpandedLyrics(
     scale: Float,
     onSeek: ((Long) -> Unit)?
 ) {
+    // 첫 화면: 과거 1줄이 맨 위, 그 다음이 현재, 아래로 미래 전부
     val listState = rememberLazyListState(
         initialFirstVisibleItemIndex = (idx - 1).coerceAtLeast(0)
     )
@@ -170,7 +171,8 @@ private fun ExpandedLyrics(
             if (i is DragInteraction) lastUserTouch[0] = SystemClock.elapsedRealtime()
         }
     }
-    // 자막이 바뀌거나, 사용자가 스크롤을 멈춘 뒤 5초가 지나면 현재 줄로 복귀
+    // 자막이 바뀌거나, 사용자가 스크롤을 멈춘 뒤 5초가 지나면
+    // 과거 1줄만 위에 두고 현재 줄이 바로 아래에 오도록 복귀
     LaunchedEffect(idx, timed, active) {
         if (!timed || idx < 0) return@LaunchedEffect
         while (true) {
@@ -179,18 +181,17 @@ private fun ExpandedLyrics(
                 delay(5000L - elapsed + 50L)
                 continue
             }
-            val vh = listState.layoutInfo.viewportSize.height
-            // 과거 1줄이 보이도록 약간 위쪽에 배치
-            listState.animateScrollToItem(idx.coerceAtLeast(0), -(vh * 0.18f).toInt())
+            // scrollOffset=0 → 과거 1줄이 뷰포트 맨 위. 더 많은 과거가 위에 쌓이지 않음
+            listState.animateScrollToItem((idx - 1).coerceAtLeast(0), 0)
             break
         }
     }
 
-    // 미니바 위 빈 공간을 전부 채움. 줄 수 제한 없음 — 보이는 만큼 + 스크롤로 나머지
+    // 앨범아트 아래 ~ 미니바 위 공간을 전부 채움. 줄 수 제한 없음
     LazyColumn(
         state = listState,
         modifier = Modifier.fillMaxSize(),
-        contentPadding = PaddingValues(vertical = 16.dp),
+        contentPadding = PaddingValues(top = 4.dp, bottom = 12.dp),
         horizontalAlignment = Alignment.CenterHorizontally
     ) {
         itemsIndexed(cues) { i, cue ->

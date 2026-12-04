@@ -542,22 +542,34 @@ fun PlayerScreen(
                                 }
                             }
                             2 -> {
-                                // 플레이어 최소화: 화면 대부분을 자막(과거1+현재+전체 뒷줄)에 사용
+                                // 플레이어 최소화: 앨범아트 유지, 트랙명 없음.
+                                // 아트 아래 ~ 미니바 위 공간을 전부 자막(과거1+현재+전체 뒷줄)에 사용
                                 Column(
                                     modifier = Modifier.fillMaxSize(),
                                     horizontalAlignment = Alignment.CenterHorizontally
                                 ) {
-                                    Text(
-                                        title, fontSize = 15.sp, fontWeight = FontWeight.Bold,
-                                        color = PWhite, maxLines = 1, softWrap = false,
-                                        textAlign = TextAlign.Center,
+                                    Box(
                                         modifier = Modifier
                                             .fillMaxWidth()
-                                            .padding(top = 4.dp, bottom = 4.dp)
-                                            .basicMarquee(
-                                                iterations = Int.MAX_VALUE, delayMillis = 1500, velocity = 40.dp
+                                            .aspectRatio(1f)
+                                    ) {
+                                        BigArt(
+                                            displayCover, track?.title,
+                                            Modifier
+                                                .fillMaxSize()
+                                                .clickable { onArtTap() }
+                                        )
+                                        if (showSlideControls && cycleImages.isNotEmpty()) {
+                                            SlideShowOverlay(
+                                                playing = slidePlaying,
+                                                index = imageIndex,
+                                                total = cycleImages.size,
+                                                onToggle = { slidePlaying = !slidePlaying; showSlideControls = true },
+                                                modifier = Modifier.align(Alignment.Center)
                                             )
-                                    )
+                                        }
+                                    }
+                                    Spacer(Modifier.height(6.dp))
                                     MiniLyrics(
                                         cues = cues,
                                         idx = idx,
