@@ -1051,17 +1051,12 @@ fun ExtraArtViewer(
     }
 }
 
-/** 크롭 대기 중인 이미지 (name = 원본 파일 이름, 중복 판별용) */
+/** 크롭 대기 중인 이미지 (name = 원본 파일 이름) */
 private class PendingArt(val bmp: Bitmap, val name: String)
-
-private fun addedMessage(saved: Int, dup: Int): String {
-    val base = "${saved}장을 추가했어요"
-    return if (dup > 0) "$base (같은 이름 ${dup}장 제외)" else base
-}
 
 /**
  * 이미지 추가 플로우 (여러 장 한 번에 선택 가능).
- * - 같은 이름의 파일은 하나만 반영: 이번에 고른 것끼리, 그리고 이미 추가된 이미지와도 비교
+ * - 같은 이름이 있어도 추가 가능. 중복이 있으면 확인 후 진행.
  * - 남은 슬롯만큼만 받아 두고, 크롭이 필요한 것은 순서대로 ImageCropDialog 표시.
  */
 @Composable
@@ -1077,49 +1072,22 @@ fun ExtraArtAddHandler(
     var queue by remember { mutableStateOf<List<PendingArt>>(emptyList()) }
     var queueTotal by remember { mutableIntStateOf(0) }
     var savedCount by remember { mutableIntStateOf(0) }
-    var dupCount by remember { mutableIntStateOf(0) }
+    // 중복 확인 대기: 선택한 URI+이름 목록 (null이면 다이얼로그 없음)
+    var pendingConfirm by remember { mutableStateOf<List<Pair<Uri, String>>?>(null) }
+    var pendingDupCount by remember { mutableIntStateOf(0) }
 
-    val picker = rememberLauncherForActivityResult(
-        contract = ActivityResultContracts.GetMultipleContents()
-    ) { uris: List<Uri> ->
-        if (uris.isEmpty()) {
-            onFinished()
-            return@rememberLauncherForActivityResult
-        }
+    fun processUris(items: List<Pair<Uri, String>>) {
         scope.launch {
-            // 1) 같은 이름 걸러내기 (이름을 알 수 없는 파일은 걸러내지 않음)
-            val seen = store.namesOf(album.path).filter { it.isNotEmpty() }.toMutableSet()
-            val unique = mutableListOf<Pair<Uri, String>>()
-            var dup = 0
-            withContext(Dispatchers.IO) {
-                for (uri in uris) {
-                    val name = displayNameOf(ctx, uri)
-                    if (name.isNotEmpty() && !seen.add(name)) {
-                        dup++
-                    } else {
-                        unique.add(uri to name)
-                    }
-                }
-            }
-            dupCount = dup
-            if (unique.isEmpty()) {
-                Toast.makeText(ctx, "이미 추가된 이름의 이미지입니다 (${dup}장 제외)", Toast.LENGTH_SHORT).show()
-                onFinished()
-                return@launch
-            }
-
-            // 2) 개수 제한 (중복은 세지 않음)
             val remain = ExtraArtsStore.MAX - store.count(album.path)
             if (remain <= 0) {
                 Toast.makeText(ctx, "최대 ${ExtraArtsStore.MAX}장까지 추가할 수 있습니다", Toast.LENGTH_SHORT).show()
                 onFinished()
                 return@launch
             }
-            if (unique.size > remain) {
-                // 일부만 잘라 넣으면 무엇이 빠졌는지 알기 어려우므로, 아무것도 추가하지 않고 다시 선택하게 함
+            if (items.size > remain) {
                 Toast.makeText(
                     ctx,
-                    "${unique.size}장을 선택했지만 남은 칸은 ${remain}장입니다.\n${remain}장 이하로 다시 선택해 주세요 (추가된 이미지 없음)",
+                    "${items.size}장을 선택했지만 남은 칸은 ${remain}장입니다.\n${remain}장 이하로 다시 선택해 주세요 (추가된 이미지 없음)",
                     Toast.LENGTH_LONG
                 ).show()
                 onFinished()
@@ -1128,11 +1096,9 @@ fun ExtraArtAddHandler(
 
             val needCrop = mutableListOf<PendingArt>()
             var direct = 0
-            for ((uri, name) in unique) {
+            for ((uri, name) in items) {
                 val bmp = withContext(Dispatchers.IO) { loadBitmapFromUri(ctx, uri, 4096) }
                 if (bmp == null) continue
-                // 정사각(또는 거의 정사각)이면 크롭 UI 없이 바로 저장
-                // 한 변이 TARGET 이하여도, 더 커도 스케일만 해서 넣음
                 val almostSquare = isAlmostSquare(bmp.width, bmp.height)
                 if (almostSquare) {
                     val toSave = if (bmp.width == bmp.height) bmp
@@ -1148,7 +1114,7 @@ fun ExtraArtAddHandler(
             savedCount = direct
             if (needCrop.isEmpty()) {
                 if (direct > 0) {
-                    Toast.makeText(ctx, addedMessage(direct, dup), Toast.LENGTH_SHORT).show()
+                    Toast.makeText(ctx, "${direct}장을 추가했어요", Toast.LENGTH_SHORT).show()
                 } else {
                     Toast.makeText(ctx, "추가할 이미지를 읽지 못했습니다", Toast.LENGTH_SHORT).show()
                 }
@@ -1156,6 +1122,38 @@ fun ExtraArtAddHandler(
             } else {
                 queueTotal = needCrop.size
                 queue = needCrop
+            }
+        }
+    }
+
+    val picker = rememberLauncherForActivityResult(
+        contract = ActivityResultContracts.GetMultipleContents()
+    ) { uris: List<Uri> ->
+        if (uris.isEmpty()) {
+            onFinished()
+            return@rememberLauncherForActivityResult
+        }
+        scope.launch {
+            // 이름만 모음 (중복도 그대로 포함)
+            val existing = store.namesOf(album.path).filter { it.isNotEmpty() }.toMutableSet()
+            val items = mutableListOf<Pair<Uri, String>>()
+            var dup = 0
+            withContext(Dispatchers.IO) {
+                val batchSeen = mutableSetOf<String>()
+                for (uri in uris) {
+                    val name = displayNameOf(ctx, uri)
+                    items.add(uri to name)
+                    if (name.isNotEmpty()) {
+                        // 이미 추가된 이름, 또는 이번 선택 안에서의 중복
+                        if (name in existing || !batchSeen.add(name)) dup++
+                    }
+                }
+            }
+            if (dup > 0) {
+                pendingDupCount = dup
+                pendingConfirm = items
+            } else {
+                processUris(items)
             }
         }
     }
@@ -1169,6 +1167,37 @@ fun ExtraArtAddHandler(
                 picker.launch("image/*")
             }
         }
+    }
+
+    // 중복 이름 확인
+    val confirmItems = pendingConfirm
+    if (confirmItems != null) {
+        AlertDialog(
+            onDismissRequest = {
+                pendingConfirm = null
+                onFinished()
+            },
+            title = { Text("중복된 이름") },
+            text = {
+                Text(
+                    if (pendingDupCount == 1) "중복된 이름이 있어요. 추가할까요?"
+                    else "중복된 이름이 ${pendingDupCount}장 있어요. 추가할까요?"
+                )
+            },
+            confirmButton = {
+                TextButton(onClick = {
+                    val list = confirmItems
+                    pendingConfirm = null
+                    processUris(list)
+                }) { Text("추가") }
+            },
+            dismissButton = {
+                TextButton(onClick = {
+                    pendingConfirm = null
+                    onFinished()
+                }) { Text("취소") }
+            }
+        )
     }
 
     val current = queue.firstOrNull()
@@ -1186,7 +1215,7 @@ fun ExtraArtAddHandler(
                     val rest = queue.drop(1)
                     if (rest.isEmpty()) {
                         queue = emptyList()
-                        Toast.makeText(ctx, addedMessage(savedCount, dupCount), Toast.LENGTH_SHORT).show()
+                        Toast.makeText(ctx, "${savedCount}장을 추가했어요", Toast.LENGTH_SHORT).show()
                         onFinished()
                     } else {
                         queue = rest
@@ -1194,14 +1223,12 @@ fun ExtraArtAddHandler(
                 }
             },
             onDismiss = {
-                // 현재 것만 건너뛰고 다음으로, 남은 것도 취소하려면 큐 비우기
                 current.bmp.recycle()
                 val rest = queue.drop(1)
-                // 나머지 비트맵 정리
                 rest.forEach { it.bmp.recycle() }
                 queue = emptyList()
                 if (savedCount > 0) {
-                    Toast.makeText(ctx, addedMessage(savedCount, dupCount), Toast.LENGTH_SHORT).show()
+                    Toast.makeText(ctx, "${savedCount}장을 추가했어요", Toast.LENGTH_SHORT).show()
                 }
                 onFinished()
             }
