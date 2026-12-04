@@ -21,11 +21,13 @@ import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
 import androidx.compose.material3.RadioButton
+import androidx.compose.material3.Slider
 import androidx.compose.material3.Switch
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableFloatStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
@@ -34,6 +36,7 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
+import kotlin.math.roundToInt
 
 /** SharedPreferences 키 */
 object PrefKeys {
@@ -43,6 +46,8 @@ object PrefKeys {
     const val ART_SLIDE_SEC = "artSlideSec"                // 앨범아트 자동 넘김 간격(초). 3,5,7,9,11 (기본 5)
     /** 장르·앨범 아티스트 탭에서 "A · B" 를 각각 표시 (기본 true). 끄면 맨 앞 이름만 */
     const val SPLIT_ALBUM_ARTISTS = "splitAlbumArtists"
+    /** 자막 글자 크기 배율. 1.0 = 기본. 범위 0.70 ~ 1.60 */
+    const val LYRIC_SCALE = "lyricScale"
 }
 
 fun prefsSplitAlbumArtists(prefs: SharedPreferences): Boolean =
@@ -58,6 +63,12 @@ fun prefsBtResumeOnConnect(prefs: SharedPreferences): Boolean =
 fun prefsArtSlideSec(prefs: SharedPreferences): Int {
     val v = prefs.getInt(PrefKeys.ART_SLIDE_SEC, 5)
     return if (v in listOf(3, 5, 7, 9, 11)) v else 5
+}
+
+/** 자막 크기 배율. 0.70 ~ 1.60, 기본 1.0 */
+fun prefsLyricScale(prefs: SharedPreferences): Float {
+    val v = prefs.getFloat(PrefKeys.LYRIC_SCALE, 1.0f)
+    return v.coerceIn(0.70f, 1.60f)
 }
 
 @Composable
@@ -263,6 +274,58 @@ fun SettingsScreen(
                     )
                 }
             }
+
+            HorizontalDivider(modifier = Modifier.padding(vertical = 12.dp), color = colors.textSecondary.copy(alpha = 0.3f))
+
+            // ---- 자막 크기 ----
+            SectionTitle("자막 크기")
+            var lyricScale by remember { mutableFloatStateOf(prefsLyricScale(prefs)) }
+            Text(
+                "재생 화면 자막 글자 크기입니다. 기본값 1.0",
+                fontSize = 12.sp,
+                color = colors.textSecondary,
+                modifier = Modifier.padding(start = 12.dp, end = 12.dp, bottom = 4.dp)
+            )
+            Row(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .padding(horizontal = 12.dp),
+                verticalAlignment = Alignment.CenterVertically
+            ) {
+                Text(
+                    String.format("%.2f", lyricScale),
+                    fontSize = 14.sp,
+                    fontWeight = FontWeight.Bold,
+                    color = colors.textPrimary,
+                    modifier = Modifier.padding(end = 8.dp)
+                )
+                Slider(
+                    value = lyricScale,
+                    onValueChange = { v ->
+                        // 0.05 단위로 스냅
+                        val snapped = ((v * 20f).roundToInt() / 20f).coerceIn(0.70f, 1.60f)
+                        lyricScale = snapped
+                        prefs.edit().putFloat(PrefKeys.LYRIC_SCALE, snapped).apply()
+                    },
+                    valueRange = 0.70f..1.60f,
+                    steps = 17, // (1.60-0.70)/0.05 - 1 = 17
+                    modifier = Modifier.weight(1f)
+                )
+                TextButton(
+                    onClick = {
+                        lyricScale = 1.0f
+                        prefs.edit().putFloat(PrefKeys.LYRIC_SCALE, 1.0f).apply()
+                    }
+                ) {
+                    Text("초기화", color = colors.accent)
+                }
+            }
+            Text(
+                "미리보기 · Aa 가나다",
+                fontSize = (16f * lyricScale).sp,
+                color = colors.textPrimary,
+                modifier = Modifier.padding(horizontal = 12.dp, vertical = 4.dp)
+            )
 
             HorizontalDivider(modifier = Modifier.padding(vertical = 12.dp), color = colors.textSecondary.copy(alpha = 0.3f))
 

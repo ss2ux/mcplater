@@ -18,10 +18,13 @@ import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.shape.CircleShape
+import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.filled.Add
 import androidx.compose.material.icons.filled.Favorite
 import androidx.compose.material.icons.filled.FavoriteBorder
+import androidx.compose.material.icons.filled.KeyboardArrowDown
+import androidx.compose.material.icons.filled.KeyboardArrowUp
 import androidx.compose.material.icons.filled.Pause
 import androidx.compose.material.icons.filled.PlayArrow
 import androidx.compose.material.icons.filled.QueueMusic
@@ -251,6 +254,7 @@ internal fun PortraitControls(
     onTrackList: () -> Unit,
     onLike: () -> Unit,
     onAdd: () -> Unit,
+    onMinimize: () -> Unit,
     onPrev: () -> Unit,
     onBack5: () -> Unit,
     onPlayPause: () -> Unit,
@@ -290,7 +294,7 @@ internal fun PortraitControls(
             SkipFiveButton(forward = true, onClick = onForward5)
             PlayerIcon(Icons.Filled.SkipNext, "다음", size = 36.dp, onClick = onNext)
         }
-        // 예전 볼륨 바 자리: 재생목록 / 좋아요 / 플레이리스트 추가
+        // 재생목록 / 좋아요 / 플레이리스트 추가 / 내리기(최소화)
         Row(
             modifier = Modifier
                 .fillMaxWidth()
@@ -301,6 +305,111 @@ internal fun PortraitControls(
             PlayerIcon(Icons.Filled.QueueMusic, "재생목록", onClick = onTrackList)
             HeartIcon(liked, onClick = onLike)
             PlayerIcon(Icons.Filled.Add, "플레이리스트에 추가", onClick = onAdd)
+            PlayerIcon(Icons.Filled.KeyboardArrowDown, "내리기", onClick = onMinimize)
+        }
+    }
+}
+
+/**
+ * 최소화된 하단 바: 얇은 재생 위치 바 + 드래그로 탐색(시간 팝업) + 오른쪽 올리기 화살표.
+ * 바를 누른 채로 이동하면 해당 위치로 seek.
+ */
+@Composable
+internal fun MinimizedPlayerBar(
+    controller: MediaController?,
+    positionMs: Long,
+    durationMs: Long,
+    onExpand: () -> Unit,
+    onScrub: (Long?) -> Unit,
+    modifier: Modifier = Modifier
+) {
+    val density = LocalDensity.current
+    var widthPx by remember { mutableStateOf(0f) }
+    var dragging by remember { mutableStateOf(false) }
+    var dragFrac by remember { mutableStateOf(0f) }
+    val max = durationMs.coerceAtLeast(1L).toFloat()
+    val frac = if (dragging) dragFrac else (positionMs.toFloat() / max).coerceIn(0f, 1f)
+    val showMs = if (dragging) (dragFrac * max).toLong() else positionMs
+    val trackH = with(density) { 3.dp.toPx() }
+    val thumbR = with(density) { 6.dp.toPx() }
+
+    Column(
+        modifier = modifier
+            .fillMaxWidth()
+            .padding(bottom = 4.dp),
+        horizontalAlignment = Alignment.CenterHorizontally
+    ) {
+        // 드래그 중 시간 팝업
+        if (dragging) {
+            Box(
+                modifier = Modifier
+                    .padding(bottom = 4.dp)
+                    .background(Color(0xEE222222), RoundedCornerShape(8.dp))
+                    .padding(horizontal = 12.dp, vertical = 6.dp)
+            ) {
+                Text(formatTime(showMs), color = PWhite, fontSize = 14.sp)
+            }
+        }
+        Row(
+            modifier = Modifier
+                .fillMaxWidth()
+                .height(40.dp),
+            verticalAlignment = Alignment.CenterVertically
+        ) {
+            Canvas(
+                modifier = Modifier
+                    .weight(1f)
+                    .height(40.dp)
+                    .padding(start = 12.dp, end = 4.dp)
+                    .onSizeChanged { widthPx = it.width.toFloat() }
+                    .pointerInput(durationMs) {
+                        awaitEachGesture {
+                            val down = awaitFirstDown(requireUnconsumed = false)
+                            if (widthPx <= 0f) return@awaitEachGesture
+                            val left = thumbR
+                            val right = (widthPx - thumbR).coerceAtLeast(left + 1f)
+                            fun fracOf(x: Float) = ((x - left) / (right - left)).coerceIn(0f, 1f)
+                            dragging = true
+                            dragFrac = fracOf(down.position.x)
+                            onScrub((dragFrac * max).toLong())
+                            try {
+                                drag(down.id) { change ->
+                                    change.consume()
+                                    dragFrac = fracOf(change.position.x)
+                                    onScrub((dragFrac * max).toLong())
+                                }
+                            } finally {
+                                controller?.seekTo((dragFrac * max).toLong())
+                                dragging = false
+                                onScrub(null)
+                            }
+                        }
+                    }
+            ) {
+                val left = thumbR
+                val right = (size.width - thumbR).coerceAtLeast(left + 1f)
+                val cy = size.height / 2f
+                val x = left + (right - left) * frac
+                drawLine(
+                    color = Color(0x44FFFFFF),
+                    start = Offset(left, cy), end = Offset(right, cy),
+                    strokeWidth = trackH, cap = StrokeCap.Round
+                )
+                drawLine(
+                    color = PWhite,
+                    start = Offset(left, cy), end = Offset(x, cy),
+                    strokeWidth = trackH, cap = StrokeCap.Round
+                )
+                drawCircle(color = PWhite, radius = thumbR, center = Offset(x, cy))
+            }
+            IconButton(onClick = onExpand, modifier = Modifier.size(40.dp)) {
+                Icon(
+                    Icons.Filled.KeyboardArrowUp,
+                    contentDescription = "올리기",
+                    tint = PWhite,
+                    modifier = Modifier.size(28.dp)
+                )
+            }
         }
     }
 }

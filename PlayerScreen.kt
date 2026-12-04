@@ -165,6 +165,8 @@ fun PlayerScreen(
     var fullLyrics by rememberSaveable { mutableStateOf(false) }
     var stampMode by rememberSaveable { mutableStateOf(false) }
     var showTrackList by rememberSaveable { mutableStateOf(false) }
+    /** 하단 플레이어를 얇은 바로 최소화했는지 */
+    var playerMinimized by rememberSaveable { mutableStateOf(false) }
     var positionMs by remember { mutableStateOf(0L) }
     var durationMs by remember { mutableStateOf(track?.durationMs ?: 0L) }
     // 재생 바를 끄는 동안의 위치 (자막이 이 위치를 따라가도록). 끄지 않을 때는 null
@@ -276,6 +278,8 @@ fun PlayerScreen(
     // 슬라이드쇼 (간격은 설정에서 3/5/7/9/11초, 기본 5초)
     val prefs = remember { context.getSharedPreferences("prefs", Context.MODE_PRIVATE) }
     val slideSec = prefsArtSlideSec(prefs)
+    // 자막 크기 배율 (설정에서 변경, 화면 재진입 시 반영)
+    val lyricScale = prefsLyricScale(prefs)
     var showSlideControls by remember { mutableStateOf(false) }
     var slidePlaying by remember { mutableStateOf(false) }
     LaunchedEffect(slidePlaying, imageIndex, cycleImages.size, slideSec) {
@@ -351,7 +355,11 @@ fun PlayerScreen(
         )
 
     BackHandler {
-        if (fullLyrics && !landscape) fullLyrics = false else onClose()
+        when {
+            playerMinimized && !landscape -> playerMinimized = false
+            fullLyrics && !landscape -> fullLyrics = false
+            else -> onClose()
+        }
     }
 
     Surface(
@@ -416,7 +424,12 @@ fun PlayerScreen(
                                 }
                             }
                             if (cues.isNotEmpty()) {
-                                LyricsList(cues, idx, active, onSeek, Modifier.weight(1f).fillMaxWidth(), onEditCue)
+                                LyricsList(
+                                    cues, idx, active, onSeek,
+                                    Modifier.weight(1f).fillMaxWidth(),
+                                    onEditCue,
+                                    scale = lyricScale
+                                )
                             } else {
                                 Box(
                                     modifier = Modifier.weight(1f).fillMaxWidth(),
@@ -463,7 +476,11 @@ fun PlayerScreen(
                     }
 
                     AnimatedContent(
-                        targetState = fullLyrics && cues.isNotEmpty(),
+                        targetState = when {
+                            playerMinimized -> 2
+                            fullLyrics && cues.isNotEmpty() -> 1
+                            else -> 0
+                        },
                         modifier = Modifier
                             .weight(1f)
                             .fillMaxWidth()
@@ -476,100 +493,152 @@ fun PlayerScreen(
                             ),
                         transitionSpec = { fadeIn(tween(300)) togetherWith fadeOut(tween(200)) },
                         label = "lyricsMode"
-                    ) { full ->
-                        if (full) {
-                            Column(
-                                modifier = Modifier.fillMaxSize(),
-                                horizontalAlignment = Alignment.CenterHorizontally
-                            ) {
-                                Text(
-                                    title, fontSize = 16.sp, fontWeight = FontWeight.Bold,
-                                    color = PWhite, maxLines = 1, softWrap = false,
-                                    textAlign = TextAlign.Center,
-                                    modifier = Modifier.fillMaxWidth().basicMarquee(
-                                        iterations = Int.MAX_VALUE, delayMillis = 1500, velocity = 40.dp
-                                    )
-                                )
-                                // 작가란 자리: 수정 방법 안내 (같은 높이 유지)
-                                Box(
-                                    modifier = Modifier.fillMaxWidth().height(18.dp),
-                                    contentAlignment = Alignment.Center
+                    ) { mode ->
+                        when (mode) {
+                            1 -> {
+                                // 전체 자막 편집 모드
+                                Column(
+                                    modifier = Modifier.fillMaxSize(),
+                                    horizontalAlignment = Alignment.CenterHorizontally
                                 ) {
                                     Text(
-                                        when {
-                                            stampMode -> "탭=시간 찍기 · 찍힌 줄 길게=시간 삭제"
-                                            onEditCue != null -> "길게 누르면 글 수정(시간 있는 줄은 시간 삭제) · 우측에서 시간 찍기"
-                                            else -> ""
-                                        },
-                                        fontSize = 11.sp,
-                                        color = PDim
+                                        title, fontSize = 16.sp, fontWeight = FontWeight.Bold,
+                                        color = PWhite, maxLines = 1, softWrap = false,
+                                        textAlign = TextAlign.Center,
+                                        modifier = Modifier.fillMaxWidth().basicMarquee(
+                                            iterations = Int.MAX_VALUE, delayMillis = 1500, velocity = 40.dp
+                                        )
                                     )
-                                }
-                                LyricsList(
-                                    cues = cues,
-                                    idx = idx,
-                                    active = active,
-                                    onSeek = onSeek,
-                                    modifier = Modifier.weight(1f).fillMaxWidth(),
-                                    onEdit = onEditCue,
-                                    stampMode = stampMode,
-                                    onStamp = if (onStampCue != null) {
-                                        { i -> onStampCue(i, scrubMs ?: positionMs) }
-                                    } else null,
-                                    onClearStamp = if (onStampCue != null) {
-                                        { i -> onStampCue(i, -1L) }
-                                    } else null
-                                )
-                            }
-                        } else {
-                            Column(
-                                modifier = Modifier.fillMaxSize(),
-                                horizontalAlignment = Alignment.CenterHorizontally
-                            ) {
-                                Box(
-                                    modifier = Modifier
-                                        .fillMaxWidth()
-                                        .aspectRatio(1f)
-                                ) {
-                                    BigArt(
-                                        displayCover, track?.title,
-                                        Modifier
-                                            .fillMaxSize()
-                                            .clickable { onArtTap() }
-                                    )
-                                    if (showSlideControls && cycleImages.isNotEmpty()) {
-                                        SlideShowOverlay(
-                                            playing = slidePlaying,
-                                            index = imageIndex,
-                                            total = cycleImages.size,
-                                            onToggle = { slidePlaying = !slidePlaying; showSlideControls = true },
-                                            modifier = Modifier.align(Alignment.Center)
+                                    Box(
+                                        modifier = Modifier.fillMaxWidth().height(18.dp),
+                                        contentAlignment = Alignment.Center
+                                    ) {
+                                        Text(
+                                            when {
+                                                stampMode -> "탭=시간 찍기 · 찍힌 줄 길게=시간 삭제"
+                                                onEditCue != null -> "길게 누르면 글 수정 · 우측에서 시간 찍기"
+                                                else -> ""
+                                            },
+                                            fontSize = 11.sp,
+                                            color = PDim
                                         )
                                     }
-                                }
-                                Text(
-                                    title, fontSize = 20.sp, fontWeight = FontWeight.Bold,
-                                    color = PWhite, maxLines = 1, softWrap = false,
-                                    textAlign = TextAlign.Center,
-                                    modifier = Modifier.fillMaxWidth().padding(top = 8.dp).basicMarquee(
-                                        iterations = Int.MAX_VALUE, delayMillis = 1500, velocity = 40.dp
+                                    LyricsList(
+                                        cues = cues,
+                                        idx = idx,
+                                        active = active,
+                                        onSeek = onSeek,
+                                        modifier = Modifier.weight(1f).fillMaxWidth(),
+                                        onEdit = onEditCue,
+                                        stampMode = stampMode,
+                                        onStamp = if (onStampCue != null) {
+                                            { i -> onStampCue(i, scrubMs ?: positionMs) }
+                                        } else null,
+                                        onClearStamp = if (onStampCue != null) {
+                                            { i -> onStampCue(i, -1L) }
+                                        } else null,
+                                        scale = lyricScale
                                     )
-                                )
-                                Spacer(Modifier.height(4.dp))
-                                MiniLyrics(
-                                    cues, idx, active, subtitleStatus,
-                                    Modifier.weight(1f).fillMaxWidth()
-                                ) { fullLyrics = true }
+                                }
+                            }
+                            2 -> {
+                                // 플레이어 최소화: 화면 대부분을 자막(과거1+현재+전체 뒷줄)에 사용
+                                Column(
+                                    modifier = Modifier.fillMaxSize(),
+                                    horizontalAlignment = Alignment.CenterHorizontally
+                                ) {
+                                    Text(
+                                        title, fontSize = 15.sp, fontWeight = FontWeight.Bold,
+                                        color = PWhite, maxLines = 1, softWrap = false,
+                                        textAlign = TextAlign.Center,
+                                        modifier = Modifier
+                                            .fillMaxWidth()
+                                            .padding(top = 4.dp, bottom = 4.dp)
+                                            .basicMarquee(
+                                                iterations = Int.MAX_VALUE, delayMillis = 1500, velocity = 40.dp
+                                            )
+                                    )
+                                    MiniLyrics(
+                                        cues = cues,
+                                        idx = idx,
+                                        active = active,
+                                        status = subtitleStatus,
+                                        modifier = Modifier.weight(1f).fillMaxWidth(),
+                                        onClick = { },
+                                        scale = lyricScale,
+                                        expanded = true,
+                                        onSeek = onSeek
+                                    )
+                                }
+                            }
+                            else -> {
+                                // 기본: 앨범아트 + 미니 가사
+                                Column(
+                                    modifier = Modifier.fillMaxSize(),
+                                    horizontalAlignment = Alignment.CenterHorizontally
+                                ) {
+                                    Box(
+                                        modifier = Modifier
+                                            .fillMaxWidth()
+                                            .aspectRatio(1f)
+                                    ) {
+                                        BigArt(
+                                            displayCover, track?.title,
+                                            Modifier
+                                                .fillMaxSize()
+                                                .clickable { onArtTap() }
+                                        )
+                                        if (showSlideControls && cycleImages.isNotEmpty()) {
+                                            SlideShowOverlay(
+                                                playing = slidePlaying,
+                                                index = imageIndex,
+                                                total = cycleImages.size,
+                                                onToggle = { slidePlaying = !slidePlaying; showSlideControls = true },
+                                                modifier = Modifier.align(Alignment.Center)
+                                            )
+                                        }
+                                    }
+                                    Text(
+                                        title, fontSize = 20.sp, fontWeight = FontWeight.Bold,
+                                        color = PWhite, maxLines = 1, softWrap = false,
+                                        textAlign = TextAlign.Center,
+                                        modifier = Modifier.fillMaxWidth().padding(top = 8.dp).basicMarquee(
+                                            iterations = Int.MAX_VALUE, delayMillis = 1500, velocity = 40.dp
+                                        )
+                                    )
+                                    Spacer(Modifier.height(4.dp))
+                                    MiniLyrics(
+                                        cues, idx, active, subtitleStatus,
+                                        Modifier.weight(1f).fillMaxWidth(),
+                                        onClick = { fullLyrics = true },
+                                        scale = lyricScale
+                                    )
+                                }
                             }
                         }
                     }
 
-                    PortraitControls(
-                        controller, isPlaying, positionMs, durationMs,
-                        liked,
-                        onOpenTrackList, onToggleLike, onAddPlaylist,
-                        onPrev, onBack5, onPlayPause, onForward5, onNext, onScrub
-                    )
+                    if (playerMinimized) {
+                        MinimizedPlayerBar(
+                            controller = controller,
+                            positionMs = positionMs,
+                            durationMs = durationMs,
+                            onExpand = { playerMinimized = false },
+                            onScrub = onScrub
+                        )
+                    } else {
+                        PortraitControls(
+                            controller, isPlaying, positionMs, durationMs,
+                            liked,
+                            onOpenTrackList, onToggleLike, onAddPlaylist,
+                            onMinimize = {
+                                playerMinimized = true
+                                fullLyrics = false
+                                stampMode = false
+                            },
+                            onPrev, onBack5, onPlayPause, onForward5, onNext, onScrub
+                        )
+                    }
                 }
             }
         }
