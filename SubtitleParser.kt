@@ -105,7 +105,7 @@ private fun parseTextScript(text: String): List<Cue> {
             val m = matches.last()
             val min = m.groupValues[1].toLong()
             val sec = m.groupValues[2].toLong()
-            val frac = m.groupValues[3].padEnd(3, '0').take(3).toLongOrNull() ?: 0L
+            val frac = parseLrcFractionMs(m.groupValues[3])
             val start = ((min * 60 + sec) * 1000 + frac).coerceAtLeast(0L)
             timed.add(cues.size to start)
             cues.add(Cue(start, start + 5000, content, li))
@@ -126,12 +126,24 @@ private fun parseTextScript(text: String): List<Cue> {
     return cues
 }
 
+/** LRC 소수부 → ms. 1~2자리=센티초(×10), 3자리=밀리초 */
+private fun parseLrcFractionMs(raw: String): Long {
+    if (raw.isEmpty()) return 0L
+    val digits = raw.filter { it.isDigit() }
+    if (digits.isEmpty()) return 0L
+    return when (digits.length) {
+        1, 2 -> (digits.toLongOrNull() ?: 0L) * 10L   // centiseconds
+        else -> digits.take(3).toLongOrNull() ?: 0L    // milliseconds
+    }.coerceIn(0L, 999L)
+}
+
 private fun formatLrcTime(ms: Long): String {
     val t = ms.coerceAtLeast(0L)
     val m = t / 60000
     val s = (t % 60000) / 1000
-    val cs = (t % 1000) / 10  // centiseconds
-    return "%02d:%02d.%02d".format(m, s, cs)
+    val frac = (t % 1000).toInt()
+    // 밀리초 3자리로 저장해 찍기↔재생 왕복 오차를 줄임
+    return "%02d:%02d.%03d".format(m, s, frac)
 }
 
 private val lrcTimeRegex = Regex("""\[(\d{1,3}):(\d{1,2})(?:[.:](\d{1,3}))?\]""")
@@ -156,7 +168,8 @@ private fun parseLrc(text: String): List<Cue> {
         for (m in matches) {
             val min = m.groupValues[1].toLong()
             val sec = m.groupValues[2].toLong()
-            val frac = m.groupValues[3].padEnd(3, '0').take(3).toLongOrNull() ?: 0L
+            val frac = parseLrcFractionMs(m.groupValues[3])
+            // 기존과 동일: 파일 [offset:] 값을 태그 시각에서 빼서 재생 위치로 씀
             val start = ((min * 60 + sec) * 1000 + frac - offset).coerceAtLeast(0L)
             raw.add(Triple(start, content, li))
         }
@@ -484,6 +497,8 @@ fun saveCueTimestamp(
         val crlf = dec.text.contains("\r\n")
         val normalized = normalizeNewlines(dec.text)
         val kind = subtitleKind(name, normalized) ?: "text"
+        // .lrc 의 [offset:] 은 로드 시 태그에서 빼므로, 저장할 때는 플레이어 시각 + offset 로 써야 왕복이 맞음
+        val lrcOffset = if (kind == "lrc") readLrcOffsetMs(normalized) else 0L
         val cues = sub.cues.toMutableList()
         val old = cues[cueIndex]
         val clear = timeMs < 0L
@@ -496,14 +511,14 @@ fun saveCueTimestamp(
 
         // 삭제/평문·lrc 는 줄 단위 재작성. srt/vtt 에 시간만 넣을 때는 블록 패치
         val patched = when {
-            clear -> rewriteAsLrcLines(normalized, cues)
+            clear -> rewriteAsLrcLines(normalized, cues, writeOffsetMs = lrcOffset)
             kind == "srt" -> patchSrtVttTime(
                 name.endsWith(".vtt"),
                 normalized,
                 old,
                 timeMs.coerceAtLeast(0L)
-            ) ?: rewriteAsLrcLines(normalized, cues)
-            else -> rewriteAsLrcLines(normalized, cues)
+            ) ?: rewriteAsLrcLines(normalized, cues, writeOffsetMs = lrcOffset)
+            else -> rewriteAsLrcLines(normalized, cues, writeOffsetMs = lrcOffset)
         }
         val out = if (crlf) patched.replace("\n", "\r\n") else patched
         val (outBytes, note) = encodeSubtitle(out, dec)
@@ -522,13 +537,27 @@ fun saveCueTimestamp(
     }
 }
 
-/** 원본 줄 구조를 유지한 채, 각 cue 의 시간에 맞춰 LRC 태그 부여 */
-private fun rewriteAsLrcLines(original: String, cues: List<Cue>): String {
+/** 파일에 적힌 [offset:±ms] (없으면 0). parseLrc 와 동일한 부호 규칙 */
+private fun readLrcOffsetMs(text: String): Long {
+    for (line in text.split('\n')) {
+        val m = lrcOffsetRegex.find(line.trim()) ?: continue
+        return m.groupValues[1].toLongOrNull() ?: 0L
+    }
+    return 0L
+}
+
+/**
+ * 원본 줄 구조를 유지한 채, 각 cue 의 시간에 맞춰 LRC 태그 부여.
+ * writeOffsetMs: 파일에 쓸 때 더할 값 (.lrc [offset:] 이 로드 시 빠지므로 저장 때 다시 더함)
+ */
+private fun rewriteAsLrcLines(original: String, cues: List<Cue>, writeOffsetMs: Long = 0L): String {
     val lines = original.split('\n').toMutableList()
     for (c in cues) {
         if (c.srcIdx !in lines.indices) continue
         val body = c.text.replace("\n", " ")
-        lines[c.srcIdx] = if (c.hasTime) "[${formatLrcTime(c.startMs)}]$body" else body
+        lines[c.srcIdx] = if (c.hasTime) {
+            "[${formatLrcTime((c.startMs + writeOffsetMs).coerceAtLeast(0L))}]$body"
+        } else body
     }
     return lines.joinToString("\n")
 }

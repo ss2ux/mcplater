@@ -227,13 +227,13 @@ fun PlayerScreen(
         }
     }
 
-    // 재생 위치를 200ms마다 읽기 (이 화면이 열려 있을 때만)
+    // 재생 위치를 자주 읽기 (시간 찍기·자막 동기 오차 축소)
     LaunchedEffect(controller, track?.id) {
         val c = controller ?: return@LaunchedEffect
         while (true) {
             positionMs = c.currentPosition
             durationMs = if (c.duration > 0) c.duration else (track?.durationMs ?: 0L)
-            delay(200)
+            delay(50)
         }
     }
 
@@ -241,12 +241,20 @@ fun PlayerScreen(
     val idx = if (cues.isEmpty()) -1 else findCueIndex(cues, scrubMs ?: positionMs)
     // 다음 자막이 시작되기 전까지는 직전 줄의 강조를 그대로 유지 (첫 자막 전에는 강조 없음)
     val active = idx >= 0
-    val onSeek: (Long) -> Unit = { ms -> controller?.seekTo(ms) }
+    // 줄 탭 seek 후 즉시 UI 위치도 맞춤 (다음 폴링까지 이전 줄이 남는 현상 방지)
+    val onSeek: (Long) -> Unit = { ms ->
+        val target = ms.coerceAtLeast(0L)
+        controller?.seekTo(target)
+        positionMs = target
+        scrubMs = null
+    }
     val onScrub: (Long?) -> Unit = { v ->
         // 손을 떼는 순간 자막이 이전 위치로 잠깐 되돌아가지 않도록 위치를 먼저 맞춤
         if (v == null) scrubMs?.let { positionMs = it }
         scrubMs = v
     }
+    // 시간 찍기: 스크럽 중이면 스크럽 위치, 아니면 컨트롤러 실시간 위치 (폴링 지연 제거)
+    fun stampNowMs(): Long = scrubMs ?: (controller?.currentPosition ?: positionMs)
 
     // ---- 앨범아트 + 대표색 그라데이션 ----
     val cover = rememberCover(album, track)
@@ -532,7 +540,7 @@ fun PlayerScreen(
                                         onEdit = onEditCue,
                                         stampMode = stampMode,
                                         onStamp = if (onStampCue != null) {
-                                            { i -> onStampCue(i, scrubMs ?: positionMs) }
+                                            { i -> onStampCue(i, stampNowMs()) }
                                         } else null,
                                         onClearStamp = if (onStampCue != null) {
                                             { i -> onStampCue(i, -1L) }
